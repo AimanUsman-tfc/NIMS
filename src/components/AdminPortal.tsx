@@ -69,6 +69,9 @@ interface AdminPortalProps {
   setAdminPassInput: (val: string) => void;
   handleUnifiedAdminLogin: (e: React.FormEvent) => void;
   handleGoogleAdminSignIn: () => void;
+  isCloudAdminSynced: boolean;
+  existingFirebaseAdminEmail: string;
+  handleContinueExistingAdminSession: () => void;
   // Dashboard props
   adminTab: AdminTab;
   setAdminTab: (tab: AdminTab) => void;
@@ -181,6 +184,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     setAdminPassInput,
     handleUnifiedAdminLogin,
     handleGoogleAdminSignIn,
+    isCloudAdminSynced,
+    existingFirebaseAdminEmail,
+    handleContinueExistingAdminSession,
     adminTab,
     setAdminTab,
     selectedSubmissionModal,
@@ -275,6 +281,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
               <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-lg flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{adminLoginError}</span>
+              </div>
+            )}
+
+            {existingFirebaseAdminEmail && (
+              <div className="mb-4 p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-emerald-900">Authorized Cloud Admin</p>
+                  <p className="text-xs text-emerald-700 truncate">{existingFirebaseAdminEmail}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleContinueExistingAdminSession}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
+                >
+                  Open Dashboard
+                </button>
               </div>
             )}
 
@@ -490,6 +512,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
               </div>
             )}
 
+            {existingFirebaseAdminEmail && (
+              <div className="mb-4 p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-emerald-900">Authorized Cloud Admin</p>
+                  <p className="text-xs text-emerald-700 truncate">{existingFirebaseAdminEmail}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleContinueExistingAdminSession}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
+                >
+                  Open Dashboard
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handleGoogleAdminSignIn}
@@ -655,6 +693,27 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
           </div>
         )}
 
+        {!isCloudAdminSynced && (
+          <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-sm text-amber-950">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Local Browser Mode — Not Synced to Other PCs</p>
+                <p className="text-xs text-amber-900 mt-0.5">
+                  You signed in using local credentials. Test rooms and questions created in this mode stay only in this browser. Sign in with your Authorized Google Admin account to save to Firebase Cloud.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleGoogleAdminSignIn}
+              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              Connect Google Admin
+            </button>
+          </div>
+        )}
+
         {/* Top Dashboard Header & KPI Strip */}
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200">
@@ -673,6 +732,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                     : loggedInAdmin.department
                     ? ` · ${loggedInAdmin.department}`
                     : ''}
+                  {' · '}
+                  <span className={isCloudAdminSynced ? 'text-emerald-700' : 'text-amber-700'}>
+                    {isCloudAdminSynced ? 'Cloud Synced (Firebase)' : 'Local Browser Mode'}
+                  </span>
                 </span>
               </p>
               <h2 className="text-2xl font-bold text-slate-900">NIMS Exam Administration</h2>

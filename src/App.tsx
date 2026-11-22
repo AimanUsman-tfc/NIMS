@@ -14,6 +14,7 @@ import {
   addDoc,
   deleteDoc,
   getDoc,
+  getDocs,
   onSnapshot,
   collection,
   query,
@@ -92,6 +93,7 @@ export default function App() {
   const [enteredTestId, setEnteredTestId] = useState('');
   const [enteredTestPassword, setEnteredTestPassword] = useState('');
   const [activeRoom, setActiveRoom] = useState<TestRoom | null>(null);
+  const [isJoiningRoom, setIsJoiningRoom] = useState(false);
   const [formError, setFormError] = useState('');
 
   // Cooldown Lock State
@@ -246,14 +248,16 @@ export default function App() {
         if (snapshot.empty && isFirebaseAdmin) {
           for (const room of INITIAL_TEST_ROOMS) {
             try {
-              await setDoc(doc(db, 'testRooms', room.id), {
-                ...room,
+              const { id, ...roomFields } = room;
+              await setDoc(doc(db, 'testRooms', id), {
+                ...roomFields,
                 ownerUid: user.uid,
+                ownerKey: (user.email || '').toLowerCase(),
                 ownerEmail: user.email || '',
                 ownerName: user.displayName || 'Power Admin'
               });
             } catch (err) {
-              handleFirestoreError(err, OperationType.WRITE, `testRooms/${room.id}`);
+              console.error('Seed testRooms error:', err);
             }
           }
         } else if (!snapshot.empty) {
@@ -276,15 +280,17 @@ export default function App() {
         if (snapshot.empty && isFirebaseAdmin) {
           for (const q of INITIAL_QUESTIONS) {
             try {
-              await setDoc(doc(db, 'questions', q.id), {
-                ...q,
+              const { id, ...qFields } = q;
+              await setDoc(doc(db, 'questions', id), {
+                ...qFields,
                 ownerUid: user.uid,
+                ownerKey: (user.email || '').toLowerCase(),
                 ownerEmail: user.email || '',
                 ownerName: user.displayName || 'Power Admin',
                 createdAt: Date.now()
               });
             } catch (err) {
-              handleFirestoreError(err, OperationType.WRITE, `questions/${q.id}`);
+              console.error('Seed questions error:', err);
             }
           }
         } else if (!snapshot.empty) {
@@ -718,12 +724,34 @@ export default function App() {
       syncStudentSessionProfile(emailLower);
       setStudentStep('registration');
       showToast('Signed in with Google and synced to NIMS Cloud.', 'success');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
-      setFormError(msg);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setFormError(
+          `Google Sign-In is not authorized for "${host}" yet. Add "${host}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setFormError('Google Sign-In popup was closed before completing login.');
+      } else {
+        const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
+        setFormError(msg);
+      }
     } finally {
       setIsAuthenticatingStudent(false);
     }
+  };
+
+  const handleContinueExistingStudentSession = () => {
+    if (!user) return;
+    setFormError('');
+    const emailLower = (user.email || '').trim().toLowerCase();
+    setStudentEmail(emailLower);
+    if (user.displayName && !studentName) {
+      setStudentName(user.displayName);
+    }
+    syncStudentSessionProfile(emailLower);
+    setStudentStep('registration');
   };
 
   const handleQuickDemoSignIn = () => {
@@ -734,7 +762,7 @@ export default function App() {
     setStudentRollNo('BSIT-2026-014');
     setIsProfileSavedForEmail(false);
     setStudentStep('registration');
-    showToast('Entered Guest Student Preview Mode.', 'info');
+    showToast('Entered Guest Student Preview Mode (Local Sandbox only).', 'info');
   };
 
   const handleStudentPasswordReset = async (e: React.FormEvent) => {
@@ -802,12 +830,14 @@ export default function App() {
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/operation-not-allowed') {
-        // Fallback smoothly for preview when Email provider isn't turned on yet in Firebase
-        setStudentEmail(cleanEmail);
-        setStudentPasswordInput('');
-        syncStudentSessionProfile(cleanEmail);
-        setStudentStep('registration');
-        showToast('Entered Local Preview Session (use Google Sign-In for cloud sync).', 'info');
+        setFormError(
+          'Email/Password login is not enabled in Firebase Console yet. Enable "Email/Password" under Authentication -> Sign-in method, or use "Continue with Google" for live Cloud Sync.'
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setFormError(
+          `Domain "${host}" is not authorized in Firebase Console -> Authentication -> Settings -> Authorized domains.`
+        );
       } else if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
         setFormError(
           studentAuthMode === 'signin'
@@ -856,127 +886,192 @@ export default function App() {
       return;
     }
 
-    const matchedRoom = testRooms.find(
-      (r) =>
-        (r.testId || '').trim().toUpperCase() === cleanTestId &&
-        (r.testPassword || '').trim() === cleanTestPass
-    );
+    setIsJoiningRoom(true);
+    try {
+      let currentRooms = testRooms;
+      let currentQuestions = questions;
 
-    if (!matchedRoom) {
-      setFormError('Invalid Test ID or Test Password. Check credentials or click Prefill on a sample room.');
-      return;
-    }
+      let matchedRoom = currentRooms.find(
+        (r) =>
+          (r.testId || '').trim().toUpperCase() === cleanTestId &&
+          (r.testPassword || '').trim() === cleanTestPass
+      );
 
-    if (!isProfileSavedForEmail && emailKey) {
-      const profilePayload: StudentProfile = {
-        uid: user?.uid || 'guest-preview',
-        email: emailKey,
-        name: cleanName,
-        rollNo: cleanRoll,
-        updatedAt: Date.now()
-      };
-      setStudentProfiles((prev) => ({ ...prev, [emailKey]: profilePayload }));
-      setStudentName(cleanName);
-      setStudentRollNo(cleanRoll);
-      setIsProfileSavedForEmail(true);
-      if (user) {
+      // If signed in and room wasn't found in local state yet, fetch fresh rooms from Firestore
+      if (!matchedRoom && user) {
         try {
-          await setDoc(doc(db, 'student_profiles', user.uid), profilePayload);
+          const freshSnap = await getDocs(collection(db, 'testRooms'));
+          if (!freshSnap.empty) {
+            const loadedRooms = freshSnap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<TestRoom, 'id'>)
+            }));
+            loadedRooms.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            currentRooms = loadedRooms;
+            setTestRooms(loadedRooms);
+            matchedRoom = loadedRooms.find(
+              (r) =>
+                (r.testId || '').trim().toUpperCase() === cleanTestId &&
+                (r.testPassword || '').trim() === cleanTestPass
+            );
+          }
         } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, `student_profiles/${user.uid}`);
+          console.error('Direct room lookup error:', err);
         }
       }
-    }
 
-    const nowMs = Date.now();
-    const priorAttempts = submissions.filter(
-      (sub) =>
-        (sub.testId || '').trim().toUpperCase() === cleanTestId &&
-        ((sub.studentEmail || '').trim().toLowerCase() === emailKey ||
-          (sub.studentRollNo || '').trim().toUpperCase() === cleanRoll)
-    );
-
-    if (priorAttempts.length > 0) {
-      const latestAttempt = priorAttempts[0];
-      const lastAttemptTime = latestAttempt.submittedAt || latestAttempt.startedAt || 0;
-      const unlockAt = lastAttemptTime + COOLDOWN_MS;
-
-      if (nowMs < unlockAt) {
-        setLockedPreviousResult(latestAttempt);
-        setCooldownEndsAt(unlockAt);
-        setCooldownSecondsLeft(Math.ceil((unlockAt - nowMs) / 1000));
-        setStudentStep('cooldown');
+      if (!matchedRoom) {
+        const roomWithSameId = currentRooms.find(
+          (r) => (r.testId || '').trim().toUpperCase() === cleanTestId
+        );
+        if (!user) {
+          setFormError(
+            'Invalid Test ID or Test Password. You are currently in Local Preview Mode (only sample rooms are loaded). Sign in with Google or Student Email to access instructor rooms.'
+          );
+        } else if (roomWithSameId) {
+          setFormError(`Incorrect Test Password for "${cleanTestId}". Please verify with your instructor.`);
+        } else {
+          setFormError(
+            `No active Test Room found for "${cleanTestId}". Confirm the Test ID with your instructor and ensure the instructor created it while Cloud Synced.`
+          );
+        }
         return;
       }
-    }
 
-    const roomOwnerKey = (
-      matchedRoom.ownerKey ||
-      matchedRoom.ownerEmail ||
-      matchedRoom.ownerName ||
-      ''
-    )
-      .trim()
-      .toLowerCase();
-
-    let topicPool = questions.filter(
-      (q) =>
-        (q.topic || '').trim().toLowerCase() === (matchedRoom.topic || '').trim().toLowerCase() &&
-        (!roomOwnerKey ||
-          (q.ownerKey || q.ownerEmail || q.ownerName || '').trim().toLowerCase() === roomOwnerKey)
-    );
-
-    if (topicPool.length === 0) {
-      topicPool = questions.filter(
-        (q) =>
-          (q.topic || '').trim().toLowerCase() === (matchedRoom.topic || '').trim().toLowerCase()
-      );
-    }
-
-    if (topicPool.length === 0) {
-      setFormError(`No MCQs found for topic "${matchedRoom.topic}".`);
-      return;
-    }
-
-    const desiredCount = Math.min(
-      topicPool.length,
-      Math.max(1, Number(matchedRoom.questionsPerStudent) || 5)
-    );
-
-    const pickedQuestions: ShuffledQuestion[] = shuffleArray(topicPool)
-      .slice(0, desiredCount)
-      .map((q) => {
-        const baseOptions = Array.isArray(q.options) ? q.options : [];
-        const indexedOptions = baseOptions.map((text, idx) => ({
-          text,
-          isCorrect: idx === Number(q.correctIndex)
-        }));
-        const shuffledOpts = shuffleArray(indexedOptions);
-        const newCorrectIdx = shuffledOpts.findIndex((item) => item.isCorrect);
-
-        return {
-          ...q,
-          shuffledOptions: shuffledOpts.map((item) => item.text),
-          shuffledCorrectIndex: newCorrectIdx >= 0 ? newCorrectIdx : 0
+      if (!isProfileSavedForEmail && emailKey) {
+        const profilePayload: StudentProfile = {
+          uid: user?.uid || 'guest-preview',
+          email: emailKey,
+          name: cleanName,
+          rollNo: cleanRoll,
+          updatedAt: Date.now()
         };
-      });
+        setStudentProfiles((prev) => ({ ...prev, [emailKey]: profilePayload }));
+        setStudentName(cleanName);
+        setStudentRollNo(cleanRoll);
+        setIsProfileSavedForEmail(true);
+        if (user) {
+          try {
+            await setDoc(doc(db, 'student_profiles', user.uid), profilePayload);
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, `student_profiles/${user.uid}`);
+          }
+        }
+      }
 
-    const totalSec = Math.max(10, Number(matchedRoom.durationMinutes || 5) * 60);
-    const avgSec = Math.max(5, Math.floor(totalSec / pickedQuestions.length));
+      const nowMs = Date.now();
+      const priorAttempts = submissions.filter(
+        (sub) =>
+          (sub.testId || '').trim().toUpperCase() === cleanTestId &&
+          ((sub.studentEmail || '').trim().toLowerCase() === emailKey ||
+            (sub.studentRollNo || '').trim().toUpperCase() === cleanRoll)
+      );
 
-    setActiveRoom(matchedRoom);
-    setTestQuestions(pickedQuestions);
-    setCurrentQuestionIdx(0);
-    setSelectedOptionIdx(null);
-    setUserAnswers([]);
-    setTimeRemaining(totalSec);
-    setPerQuestionSeconds(avgSec);
-    setQuestionTimeLeft(avgSec);
-    setTestStartTime(Date.now());
-    setTabWarnings(0);
-    warningsRef.current = 0;
-    setActiveResult(null);
-    setStudentStep('testing');
+      if (priorAttempts.length > 0) {
+        const latestAttempt = priorAttempts[0];
+        const lastAttemptTime = latestAttempt.submittedAt || latestAttempt.startedAt || 0;
+        const unlockAt = lastAttemptTime + COOLDOWN_MS;
+
+        if (nowMs < unlockAt) {
+          setLockedPreviousResult(latestAttempt);
+          setCooldownEndsAt(unlockAt);
+          setCooldownSecondsLeft(Math.ceil((unlockAt - nowMs) / 1000));
+          setStudentStep('cooldown');
+          return;
+        }
+      }
+
+      const roomOwnerKey = (
+        matchedRoom.ownerKey ||
+        matchedRoom.ownerEmail ||
+        matchedRoom.ownerName ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
+
+      const findTopicPool = (qList: Question[]) => {
+        const scopedPool = qList.filter(
+          (q) =>
+            (q.topic || '').trim().toLowerCase() ===
+              (matchedRoom!.topic || '').trim().toLowerCase() &&
+            (!roomOwnerKey ||
+              (q.ownerKey || q.ownerEmail || q.ownerName || '').trim().toLowerCase() ===
+                roomOwnerKey)
+        );
+        if (scopedPool.length > 0) return scopedPool;
+        return qList.filter(
+          (q) =>
+            (q.topic || '').trim().toLowerCase() === (matchedRoom!.topic || '').trim().toLowerCase()
+        );
+      };
+
+      let topicPool = findTopicPool(currentQuestions);
+
+      if (topicPool.length === 0 && user) {
+        try {
+          const freshQSnap = await getDocs(collection(db, 'questions'));
+          if (!freshQSnap.empty) {
+            const loadedQs = freshQSnap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<Question, 'id'>)
+            }));
+            currentQuestions = loadedQs;
+            setQuestions(loadedQs);
+            topicPool = findTopicPool(loadedQs);
+          }
+        } catch (err) {
+          console.error('Direct questions lookup error:', err);
+        }
+      }
+
+      if (topicPool.length === 0) {
+        setFormError(`No MCQs found for topic "${matchedRoom.topic}".`);
+        return;
+      }
+
+      const desiredCount = Math.min(
+        topicPool.length,
+        Math.max(1, Number(matchedRoom.questionsPerStudent) || 5)
+      );
+
+      const pickedQuestions: ShuffledQuestion[] = shuffleArray(topicPool)
+        .slice(0, desiredCount)
+        .map((q) => {
+          const baseOptions = Array.isArray(q.options) ? q.options : [];
+          const indexedOptions = baseOptions.map((text, idx) => ({
+            text,
+            isCorrect: idx === Number(q.correctIndex)
+          }));
+          const shuffledOpts = shuffleArray(indexedOptions);
+          const newCorrectIdx = shuffledOpts.findIndex((item) => item.isCorrect);
+
+          return {
+            ...q,
+            shuffledOptions: shuffledOpts.map((item) => item.text),
+            shuffledCorrectIndex: newCorrectIdx >= 0 ? newCorrectIdx : 0
+          };
+        });
+
+      const totalSec = Math.max(10, Number(matchedRoom.durationMinutes || 5) * 60);
+      const avgSec = Math.max(5, Math.floor(totalSec / pickedQuestions.length));
+
+      setActiveRoom(matchedRoom);
+      setTestQuestions(pickedQuestions);
+      setCurrentQuestionIdx(0);
+      setSelectedOptionIdx(null);
+      setUserAnswers([]);
+      setTimeRemaining(totalSec);
+      setPerQuestionSeconds(avgSec);
+      setQuestionTimeLeft(avgSec);
+      setTestStartTime(Date.now());
+      setTabWarnings(0);
+      warningsRef.current = 0;
+      setActiveResult(null);
+      setStudentStep('testing');
+    } finally {
+      setIsJoiningRoom(false);
+    }
   };
 
   const handleNextQuestion = () => {
@@ -1067,9 +1162,34 @@ export default function App() {
       setAdminLoginError(
         `Signed in as ${emailLower}, which is not registered as an Admin account.`
       );
-    } catch (err) {
-      setAdminLoginError(err instanceof Error ? err.message : 'Google Admin sign-in failed.');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setAdminLoginError(
+          `Google Sign-In is not authorized for "${host}" yet. Add "${host}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAdminLoginError('Google Sign-In popup was closed before completing login.');
+      } else {
+        setAdminLoginError(err instanceof Error ? err.message : 'Google Admin sign-in failed.');
+      }
     }
+  };
+
+  const handleContinueExistingAdminSession = () => {
+    if (!user || !isFirebaseAdmin) return;
+    setAdminLoginError('');
+    const emailLower = (user.email || '').toLowerCase();
+    setLoggedInAdmin({
+      role: isPowerFirebaseAdmin ? 'power' : 'faculty',
+      name: user.displayName || (isPowerFirebaseAdmin ? 'Power Admin' : 'Admin'),
+      email: emailLower,
+      identifier: emailLower
+    });
+    setAdminTab('results');
+    setViewMode('adminDashboard');
+    showToast('Connected to Cloud Admin Console.', 'success');
   };
 
   const handleInitializePowerAdmin = async (e: React.FormEvent) => {
@@ -1471,15 +1591,21 @@ export default function App() {
     if (user && isFirebaseAdmin) {
       try {
         await addDoc(collection(db, 'testRooms'), roomData);
+        setNewRoomId('');
+        setNewRoomPass('');
+        showToast(`Test Room "${cleanId}" saved to Firebase Cloud.`, 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, 'testRooms');
       }
     } else {
       setTestRooms((prev) => [{ id: `room-${Date.now()}`, ...roomData }, ...prev]);
+      setNewRoomId('');
+      setNewRoomPass('');
+      showToast(
+        `Test Room "${cleanId}" created in LOCAL MODE only (not visible on other PCs). Sign in with Google Admin to sync to cloud.`,
+        'warning'
+      );
     }
-    setNewRoomId('');
-    setNewRoomPass('');
-    showToast(`Test Room "${cleanId}" created.`, 'success');
   };
 
   const handleDeleteTestRoom = async (roomId: string) => {
@@ -1553,7 +1679,14 @@ export default function App() {
       setTargetTopic(chosenTopic);
       setCustomTopicInput('');
     }
-    showToast(`Imported ${aiParsedPreview.length} MCQs into "${chosenTopic}".`, 'success');
+    if (user && isFirebaseAdmin) {
+      showToast(`Imported ${aiParsedPreview.length} MCQs into "${chosenTopic}" (Cloud Synced).`, 'success');
+    } else {
+      showToast(
+        `Imported ${aiParsedPreview.length} MCQs locally only. Sign in with Google Admin to sync across PCs.`,
+        'warning'
+      );
+    }
   };
 
   const handleAddSingleQuestion = async (e: React.FormEvent) => {
@@ -1579,11 +1712,13 @@ export default function App() {
     if (user && isFirebaseAdmin) {
       try {
         await addDoc(collection(db, 'questions'), qData);
+        showToast('Question saved to Firebase Question Bank.', 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, 'questions');
       }
     } else {
       setQuestions((prev) => [{ id: `q-${Date.now()}`, ...qData }, ...prev]);
+      showToast('Question added in LOCAL MODE only (sign in with Google Admin to sync).', 'warning');
     }
 
     setNewQText('');
@@ -1593,7 +1728,6 @@ export default function App() {
       setTargetTopic(chosenTopic);
       setCustomTopicInput('');
     }
-    showToast('Question added to Question Bank.', 'success');
   };
 
   const filteredSubmissions = useMemo(() => {
@@ -1917,6 +2051,9 @@ export default function App() {
             handleNextQuestion={handleNextQuestion}
             activeResult={activeResult}
             isCloudSynced={Boolean(user)}
+            isJoiningRoom={isJoiningRoom}
+            existingUserEmail={user?.email || ''}
+            handleContinueExistingStudentSession={handleContinueExistingStudentSession}
           />
         ) : (
           <AdminPortal
@@ -1952,6 +2089,9 @@ export default function App() {
             setAdminPassInput={setAdminPassInput}
             handleUnifiedAdminLogin={handleUnifiedAdminLogin}
             handleGoogleAdminSignIn={handleGoogleAdminSignIn}
+            isCloudAdminSynced={Boolean(user && isFirebaseAdmin)}
+            existingFirebaseAdminEmail={user && isFirebaseAdmin ? user.email || '' : ''}
+            handleContinueExistingAdminSession={handleContinueExistingAdminSession}
             adminTab={adminTab}
             setAdminTab={setAdminTab}
             selectedSubmissionModal={selectedSubmissionModal}

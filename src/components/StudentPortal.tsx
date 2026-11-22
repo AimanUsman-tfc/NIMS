@@ -72,6 +72,9 @@ interface StudentPortalProps {
   handleNextQuestion: () => void;
   activeResult: ExamResult | null;
   isCloudSynced: boolean;
+  isJoiningRoom: boolean;
+  existingUserEmail: string;
+  handleContinueExistingStudentSession: () => void;
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -119,7 +122,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   handleQuitAndSubmitTest,
   handleNextQuestion,
   activeResult,
-  isCloudSynced
+  isCloudSynced,
+  isJoiningRoom,
+  existingUserEmail,
+  handleContinueExistingStudentSession
 }) => {
   const [showBreakdown, setShowBreakdown] = useState(false);
 
@@ -241,6 +247,22 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               <p className="text-xs text-emerald-800 mt-1">
                 Instructions sent to <strong>{resetEmailSentTo}</strong>.
               </p>
+            </div>
+          )}
+
+          {existingUserEmail && (
+            <div className="mb-5 p-3.5 bg-indigo-50 border border-indigo-200 rounded-lg flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-indigo-900">Active Cloud Session</p>
+                <p className="text-xs text-indigo-700 truncate">{existingUserEmail}</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleContinueExistingStudentSession}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                Continue to Lobby
+              </button>
             </div>
           )}
 
@@ -559,9 +581,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
             <button
               type="submit"
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
+              disabled={isJoiningRoom}
+              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
             >
-              <span>Start Examination</span>
+              <span>{isJoiningRoom ? 'Verifying Room...' : 'Start Examination'}</span>
               <ChevronRight className="w-4 h-4" />
             </button>
           </form>
@@ -571,8 +594,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         <div className="lg:col-span-5 space-y-6">
           <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
-              <h3 className="text-base font-bold text-slate-900">Sample Test Rooms</h3>
-              <span className="text-xs text-slate-500">Click to fill</span>
+              <h3 className="text-base font-bold text-slate-900">
+                {isCloudSynced ? 'Available Test Rooms' : 'Sample Test Rooms (Local)'}
+              </h3>
+              <span className="text-xs text-slate-500">Click to fill ID</span>
             </div>
 
             <div className="divide-y divide-slate-100">
