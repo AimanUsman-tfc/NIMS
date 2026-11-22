@@ -1,0 +1,113 @@
+export interface TestRoom {
+  id: string;
+  testId: string;
+  testPassword: string;
+  topic: string;
+  questionsPerStudent: number;
+  durationMinutes: number;
+  passingPercentage: number;
+  ownerUid?: string;
+  ownerKey?: string;
+  ownerEmail?: string;
+  ownerName?: string;
+  createdAt: number;
+}
+
+export interface Question {
+  id: string;
+  topic: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  ownerUid?: string;
+  ownerKey?: string;
+  ownerEmail?: string;
+  ownerName?: string;
+  createdAt?: number;
+}
+
+export interface ShuffledQuestion extends Question {
+  shuffledOptions: string[];
+  shuffledCorrectIndex: number;
+}
+
+export interface AnswerBreakdownItem {
+  question: string;
+  selectedOption: string;
+  correctOption: string;
+  isCorrect: boolean;
+}
+
+export interface ExamResult {
+  id?: string;
+  studentUid?: string;
+  studentName: string;
+  studentRollNo: string;
+  studentEmail: string;
+  testId: string;
+  topic: string;
+  ownerKey?: string;
+  ownerEmail?: string;
+  ownerName?: string;
+  correctAnswers: number;
+  totalQuestions: number;
+  percentage: number;
+  passingPercentage?: number;
+  passed: boolean;
+  timeTakenSeconds: number;
+  tabWarnings: number;
+  autoSubmittedReason: string;
+  answerBreakdown?: AnswerBreakdownItem[];
+  startedAt?: number;
+  submittedAt: number;
+}
+
+export interface StudentProfile {
+  id?: string;
+  uid?: string;
+  email: string;
+  name: string;
+  rollNo: string;
+  updatedAt: number;
+}
+
+export interface PowerAdminConfig {
+  uid?: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  recoveryKeyHash: string;
+  createdAt: number;
+  updatedAt?: number;
+}
+
+export interface FacultyAdmin {
+  id: string;
+  name: string;
+  identifier: string;
+  passwordHash: string;
+  department?: string;
+  status: 'active' | 'suspended';
+  createdByUid?: string;
+  createdAt: number;
+}
+
+export interface LoggedInAdmin {
+  role: 'power' | 'faculty';
+  id?: string;
+  name: string;
+  email?: string;
+  identifier: string;
+  department?: string;
+}
+
+export type ViewMode = 'student' | 'adminLogin' | 'adminDashboard';
+export type StudentStep = 'login' | 'registration' | 'cooldown' | 'testing' | 'result';
+export type StudentAuthMode = 'signin' | 'signup' | 'forgot';
+export type AdminTab = 'results' | 'rooms' | 'questions' | 'admins';
+export type ToastType = 'info' | 'success' | 'warning' | 'error';
+
+export interface ToastMessage {
+  msg: string;
+  type: ToastType;
+}

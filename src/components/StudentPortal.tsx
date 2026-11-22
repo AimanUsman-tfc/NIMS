@@ -1,0 +1,998 @@
+import React, { useState } from 'react';
+import {
+  GraduationCap,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+  ChevronRight,
+  Award,
+  KeyRound,
+  DoorOpen,
+  Timer,
+  Mail,
+  LogOut,
+  ShieldCheck,
+  Clock,
+  BookOpen,
+  ChevronDown,
+  ChevronUp
+} from 'lucide-react';
+import { formatTime } from '../utils/examHelpers';
+import type {
+  ExamResult,
+  ShuffledQuestion,
+  StudentAuthMode,
+  StudentStep,
+  TestRoom
+} from '../types';
+
+interface StudentPortalProps {
+  studentStep: StudentStep;
+  studentAuthMode: StudentAuthMode;
+  setStudentAuthMode: (mode: StudentAuthMode) => void;
+  studentEmail: string;
+  setStudentEmail: (val: string) => void;
+  studentPasswordInput: string;
+  setStudentPasswordInput: (val: string) => void;
+  isAuthenticatingStudent: boolean;
+  resetEmailSentTo: string;
+  setResetEmailSentTo: (val: string) => void;
+  formError: string;
+  setFormError: (val: string) => void;
+  handleGoogleSignIn: () => void;
+  handleStudentEmailAuth: (e: React.FormEvent) => void;
+  handleStudentPasswordReset: (e: React.FormEvent) => void;
+  handleQuickDemoSignIn: () => void;
+  isProfileSavedForEmail: boolean;
+  setIsProfileSavedForEmail: (val: boolean) => void;
+  setStudentStep: (step: StudentStep) => void;
+  studentName: string;
+  setStudentName: (val: string) => void;
+  studentRollNo: string;
+  setStudentRollNo: (val: string) => void;
+  enteredTestId: string;
+  setEnteredTestId: (val: string) => void;
+  enteredTestPassword: string;
+  setEnteredTestPassword: (val: string) => void;
+  handleJoinTestRoomSubmit: (e: React.FormEvent) => void;
+  myPastResults: ExamResult[];
+  testRooms: TestRoom[];
+  cooldownSecondsLeft: number;
+  lockedPreviousResult: ExamResult | null;
+  resetStudentPortal: () => void;
+  testQuestions: ShuffledQuestion[];
+  activeRoom: TestRoom | null;
+  currentQuestionIdx: number;
+  perQuestionSeconds: number;
+  questionTimeLeft: number;
+  selectedOptionIdx: number | null;
+  setSelectedOptionIdx: (idx: number) => void;
+  isSubmittingTest: boolean;
+  handleQuitAndSubmitTest: () => void;
+  handleNextQuestion: () => void;
+  activeResult: ExamResult | null;
+  isCloudSynced: boolean;
+}
+
+export const StudentPortal: React.FC<StudentPortalProps> = ({
+  studentStep,
+  studentAuthMode,
+  setStudentAuthMode,
+  studentEmail,
+  setStudentEmail,
+  studentPasswordInput,
+  setStudentPasswordInput,
+  isAuthenticatingStudent,
+  resetEmailSentTo,
+  setResetEmailSentTo,
+  formError,
+  setFormError,
+  handleGoogleSignIn,
+  handleStudentEmailAuth,
+  handleStudentPasswordReset,
+  handleQuickDemoSignIn,
+  isProfileSavedForEmail,
+  setIsProfileSavedForEmail,
+  setStudentStep,
+  studentName,
+  setStudentName,
+  studentRollNo,
+  setStudentRollNo,
+  enteredTestId,
+  setEnteredTestId,
+  enteredTestPassword,
+  setEnteredTestPassword,
+  handleJoinTestRoomSubmit,
+  myPastResults,
+  testRooms,
+  cooldownSecondsLeft,
+  lockedPreviousResult,
+  resetStudentPortal,
+  testQuestions,
+  activeRoom,
+  currentQuestionIdx,
+  perQuestionSeconds,
+  questionTimeLeft,
+  selectedOptionIdx,
+  setSelectedOptionIdx,
+  isSubmittingTest,
+  handleQuitAndSubmitTest,
+  handleNextQuestion,
+  activeResult,
+  isCloudSynced
+}) => {
+  const [showBreakdown, setShowBreakdown] = useState(false);
+
+  // Sample demo rooms that can be quick-filled for instant preview
+  const sampleCredentials: Record<string, string> = {
+    'BSIT-DB-01': 'NIMS#DB2026',
+    'BSIT-OOP-01': 'NIMS#OOP2026'
+  };
+
+  if (studentStep === 'login') {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+        {/* Left Column: Portal Overview & Assessment Specifications */}
+        <div className="lg:col-span-7 space-y-8 pt-2">
+          <div>
+            <p className="text-xs font-semibold tracking-wider uppercase text-indigo-700 mb-3">
+              NIMS Institute · BSIT Examination System
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15] text-balance max-w-2xl">
+              Proctored online assessments with randomized exam pools and instant scoring.
+            </h2>
+            <p className="mt-4 text-base text-slate-600 leading-relaxed max-w-xl">
+              Sign in with your Google or student account to enter an active class test room, complete timed multiple-choice evaluations, and view verified scorecards.
+            </p>
+          </div>
+
+          <div className="border-t border-slate-200 pt-6 grid grid-cols-1 sm:grid-cols-3 gap-6">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 mb-1">
+                <ShieldCheck className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>Tab-Switch Proctoring</span>
+              </div>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Detects window switching or tab blur and auto-submits on the second violation.
+              </p>
+            </div>
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 mb-1">
+                <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>60-Minute Attempt Lock</span>
+              </div>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Prevents immediate re-entry to the same Test ID for one full hour after submission.
+              </p>
+            </div>
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 mb-1">
+                <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>Shuffled Options</span>
+              </div>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Draws random questions per student and randomizes A–D answer order on every run.
+              </p>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-200 pt-6">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Active Sample Examination Rooms
+              </h3>
+              <span className="text-xs text-slate-500 font-mono tabular-nums">
+                {testRooms.length} rooms available
+              </span>
+            </div>
+            <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl bg-white">
+              {testRooms.slice(0, 4).map((room) => (
+                <div
+                  key={room.id}
+                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <span className="font-mono font-semibold text-indigo-700 mr-2.5">
+                      {room.testId}
+                    </span>
+                    <span className="font-medium text-slate-900">{room.topic}</span>
+                  </div>
+                  <div className="text-xs text-slate-500 font-mono tabular-nums">
+                    {room.questionsPerStudent} MCQs · {room.durationMinutes} min · Pass {room.passingPercentage}%
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column: Student Authentication Card */}
+        <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-xs">
+          <div className="mb-6">
+            <h3 className="text-xl font-bold text-slate-900">
+              {studentAuthMode === 'signin'
+                ? 'Student Sign In'
+                : studentAuthMode === 'signup'
+                ? 'Create Student Account'
+                : 'Reset Account Password'}
+            </h3>
+            <p className="text-slate-500 text-sm mt-1">
+              {studentAuthMode === 'signin'
+                ? 'Access your NIMS profile, past results, and exam rooms.'
+                : studentAuthMode === 'signup'
+                ? 'Register your email and password for exam access.'
+                : 'Enter your registered email to receive a password reset link.'}
+            </p>
+          </div>
+
+          {formError && (
+            <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-lg flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          {resetEmailSentTo && studentAuthMode === 'forgot' && (
+            <div className="mb-4 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm rounded-lg">
+              <p className="font-semibold flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Password reset email sent</span>
+              </p>
+              <p className="text-xs text-emerald-800 mt-1">
+                Instructions sent to <strong>{resetEmailSentTo}</strong>.
+              </p>
+            </div>
+          )}
+
+          {studentAuthMode !== 'forgot' && (
+            <div className="space-y-3 mb-5">
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={isAuthenticatingStudent}
+                className="w-full py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm rounded-lg border border-slate-300 flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+
+              <div className="relative flex py-1 items-center">
+                <div className="grow border-t border-slate-200" />
+                <span className="shrink mx-3 text-xs text-slate-400">or use student email</span>
+                <div className="grow border-t border-slate-200" />
+              </div>
+            </div>
+          )}
+
+          {studentAuthMode === 'forgot' ? (
+            <form onSubmit={handleStudentPasswordReset} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Registered Student Email
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="email"
+                    required
+                    placeholder="student@nims.edu"
+                    value={studentEmail}
+                    onChange={(e) => setStudentEmail(e.target.value)}
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isAuthenticatingStudent}
+                className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+              >
+                <Mail className="w-4 h-4" />
+                <span>
+                  {isAuthenticatingStudent ? 'Sending Reset Mail...' : 'Send Password Reset Email'}
+                </span>
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleStudentEmailAuth} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Student Email ID
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="student@nims.edu"
+                  value={studentEmail}
+                  onChange={(e) => setStudentEmail(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-sm font-medium text-slate-700">Password</label>
+                  {studentAuthMode === 'signin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudentAuthMode('forgot');
+                        setFormError('');
+                        setResetEmailSentTo('');
+                      }}
+                      className="text-xs font-medium text-indigo-600 hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  required
+                  placeholder="Enter password"
+                  value={studentPasswordInput}
+                  onChange={(e) => setStudentPasswordInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isAuthenticatingStudent}
+                className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+              >
+                <span>
+                  {isAuthenticatingStudent
+                    ? 'Verifying...'
+                    : studentAuthMode === 'signin'
+                    ? 'Sign In & Continue'
+                    : 'Register & Continue'}
+                </span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </form>
+          )}
+
+          <div className="mt-5 pt-4 border-t border-slate-200 flex flex-col gap-3 text-center">
+            {studentAuthMode === 'signin' ? (
+              <p className="text-xs text-slate-600">
+                New student?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudentAuthMode('signup');
+                    setFormError('');
+                    setResetEmailSentTo('');
+                  }}
+                  className="font-semibold text-indigo-600 hover:underline"
+                >
+                  Create Student Account
+                </button>
+              </p>
+            ) : (
+              <p className="text-xs text-slate-600">
+                Already have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudentAuthMode('signin');
+                    setFormError('');
+                    setResetEmailSentTo('');
+                  }}
+                  className="font-semibold text-indigo-600 hover:underline"
+                >
+                  Sign In Instead
+                </button>
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={handleQuickDemoSignIn}
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 transition-colors"
+            >
+              Quick Preview as Guest Student (Local Sandbox)
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (studentStep === 'registration') {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Left: Join Exam Room Form */}
+        <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-5 mb-6 border-b border-slate-200">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">Enter Examination Room</h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Signed in as <span className="font-semibold text-slate-800">{studentEmail}</span>
+                {' · '}
+                <span>{isCloudSynced ? 'Synced with Firebase' : 'Local Preview Mode'}</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsProfileSavedForEmail(false);
+                setStudentStep('login');
+              }}
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 underline whitespace-nowrap"
+            >
+              Switch Account
+            </button>
+          </div>
+
+          {formError && (
+            <div className="mb-5 p-3 bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-lg flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleJoinTestRoomSubmit} className="space-y-5">
+            {isProfileSavedForEmail ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-xs font-medium text-slate-500 block">
+                    Verified Student Identity
+                  </span>
+                  <p className="text-sm font-bold text-slate-900 mt-0.5">
+                    {studentName}{' '}
+                    <span className="text-slate-400 font-normal mx-1">·</span>
+                    <span className="font-mono text-indigo-700 tabular-nums">
+                      Roll No: {studentRollNo}
+                    </span>
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Identity Locked</span>
+                </span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Full Name (One-Time Setup)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter your full name"
+                    value={studentName}
+                    onChange={(e) => setStudentName(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    BSIT Roll Number / ID
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. BSIT-2026-042"
+                    value={studentRollNo}
+                    onChange={(e) => setStudentRollNo(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none uppercase font-mono"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="pt-1">
+              <p className="text-sm font-semibold text-slate-900 mb-3">Room Access Credentials</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Exam / Test ID
+                  </label>
+                  <div className="relative">
+                    <DoorOpen className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                    <input
+                      type="text"
+                      required
+                      placeholder="BSIT-DB-01"
+                      value={enteredTestId}
+                      onChange={(e) => setEnteredTestId(e.target.value)}
+                      className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none font-mono uppercase"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Exam Password
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                    <input
+                      type="password"
+                      required
+                      placeholder="Enter room password"
+                      value={enteredTestPassword}
+                      onChange={(e) => setEnteredTestPassword(e.target.value)}
+                      className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-xs text-amber-950 space-y-1.5">
+              <p className="font-semibold flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Examination Rules &amp; Proctoring</span>
+              </p>
+              <ul className="list-disc pl-5 space-y-1 text-amber-900">
+                <li>Total and per-question timers start immediately once Question 1 loads.</li>
+                <li>
+                  <strong>1-Hour Attempt Lock:</strong> After submitting, this Test ID locks for 60 minutes.
+                </li>
+                <li>
+                  <strong>Anti-Cheating Monitor:</strong> Switching tabs triggers a warning and auto-submits on the 2nd violation.
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
+            >
+              <span>Start Examination</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </form>
+        </div>
+
+        {/* Right: Available Rooms & Past Results */}
+        <div className="lg:col-span-5 space-y-6">
+          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
+              <h3 className="text-base font-bold text-slate-900">Sample Test Rooms</h3>
+              <span className="text-xs text-slate-500">Click to fill</span>
+            </div>
+
+            <div className="divide-y divide-slate-100">
+              {testRooms.map((room) => {
+                const knownPass = sampleCredentials[room.testId.toUpperCase()];
+                return (
+                  <div key={room.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 truncate">{room.topic}</p>
+                      <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                        {room.testId} · {room.questionsPerStudent} Qs · {room.durationMinutes} min
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEnteredTestId(room.testId);
+                        if (knownPass) setEnteredTestPassword(knownPass);
+                      }}
+                      className="px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {knownPass ? 'Prefill Credentials' : 'Select ID'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <Award className="w-4 h-4 text-indigo-600" />
+                <h3 className="text-base font-bold text-slate-900">
+                  My Past Exam Results
+                </h3>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-slate-500">
+                {myPastResults.length} total
+              </span>
+            </div>
+
+            {myPastResults.length === 0 ? (
+              <p className="text-xs text-slate-500 py-6 text-center">
+                No completed exams yet. Submitted exam scorecards appear here automatically.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-1">
+                {myPastResults.map((res, idx) => (
+                  <div
+                    key={res.id || `${res.testId}-${idx}`}
+                    className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 truncate">
+                        {res.topic}
+                      </div>
+                      <div className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                        {res.testId} · {res.correctAnswers}/{res.totalQuestions} ({res.percentage}%) · {formatTime(res.timeTakenSeconds)}
+                      </div>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 text-xs font-bold shrink-0 ${
+                        res.passed ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {res.passed ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <XCircle className="w-3.5 h-3.5" />
+                      )}
+                      <span>{res.passed ? 'PASSED' : 'FAILED'}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (studentStep === 'cooldown') {
+    return (
+      <div className="max-w-lg mx-auto bg-white rounded-xl border border-amber-300 overflow-hidden shadow-xs">
+        <div className="bg-amber-600 text-white p-6 text-center">
+          <div className="w-12 h-12 bg-white/20 rounded-lg flex items-center justify-center mx-auto mb-3">
+            <Timer className="w-6 h-6 text-white" />
+          </div>
+          <h2 className="text-xl font-bold">1-Hour Re-Attempt Lock Active</h2>
+          <p className="text-amber-100 text-xs mt-1 font-mono">
+            Test ID: {enteredTestId.toUpperCase()}
+          </p>
+        </div>
+
+        <div className="p-6 sm:p-8 text-center">
+          <p className="text-sm text-slate-600 mb-5">
+            You have already attempted this test within the last hour. Re-entry unlocks once the 60-minute cooldown ends:
+          </p>
+
+          <div className="inline-block bg-slate-900 text-white px-7 py-4 rounded-xl mb-6">
+            <span className="text-xs text-slate-400 block mb-1">Time Remaining to Unlock</span>
+            <span className="text-3xl font-mono font-bold text-amber-400 tabular-nums">
+              {formatTime(cooldownSecondsLeft)}
+            </span>
+          </div>
+
+          {lockedPreviousResult && (
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 mb-6 text-left text-sm">
+              <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200">
+                <span className="font-semibold text-slate-900">Recorded Scorecard</span>
+                <span
+                  className={`inline-flex items-center gap-1 text-xs font-bold ${
+                    lockedPreviousResult.passed ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {lockedPreviousResult.passed ? 'PASSED' : 'FAILED'} · {lockedPreviousResult.percentage}%
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 font-mono tabular-nums">
+                <div>
+                  Score: <strong>{lockedPreviousResult.correctAnswers}/{lockedPreviousResult.totalQuestions}</strong>
+                </div>
+                <div>
+                  Duration: <strong>{formatTime(lockedPreviousResult.timeTakenSeconds)}</strong>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={resetStudentPortal}
+            className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition-colors"
+          >
+            Return to Lobby
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (studentStep === 'testing' && testQuestions.length > 0) {
+    const currentQ = testQuestions[currentQuestionIdx];
+    const optionLetters = ['A', 'B', 'C', 'D'];
+
+    return (
+      <div className="max-w-3xl mx-auto bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+        <div className="bg-slate-900 text-white px-6 py-4">
+          <div className="flex items-center justify-between text-xs text-slate-300 mb-2.5">
+            <span className="font-medium text-indigo-300">
+              {activeRoom?.testId} · {activeRoom?.topic}
+            </span>
+            <span className="font-mono tabular-nums">
+              Question <strong>{currentQuestionIdx + 1}</strong> of{' '}
+              <strong>{testQuestions.length}</strong>
+            </span>
+          </div>
+          <div className="w-full bg-slate-700 h-1.5 rounded-full overflow-hidden">
+            <div
+              className="bg-indigo-500 h-full transition-all duration-300"
+              style={{
+                width: `${((currentQuestionIdx + 1) / testQuestions.length) * 100}%`
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="p-6 sm:p-8">
+          <div className="mb-6 pb-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-500">
+              Time allotted per question:{' '}
+              <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                {formatTime(perQuestionSeconds)}
+              </span>
+            </div>
+
+            <div
+              className={`px-3 py-1.5 rounded-lg font-mono font-semibold text-xs flex items-center gap-1.5 border tabular-nums ${
+                questionTimeLeft <= 5
+                  ? 'bg-rose-50 text-rose-700 border-rose-300'
+                  : 'bg-slate-50 text-slate-800 border-slate-200'
+              }`}
+            >
+              <Timer className="w-3.5 h-3.5" />
+              <span>Next in {formatTime(questionTimeLeft)}</span>
+            </div>
+          </div>
+
+          <div className="mb-6">
+            <p className="text-xs font-semibold text-indigo-700 mb-2">
+              Question {currentQuestionIdx + 1}
+            </p>
+            <h3 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
+              {currentQ.question}
+            </h3>
+          </div>
+
+          <div className="space-y-3">
+            {currentQ.shuffledOptions.map((optionText, idx) => {
+              const isSelected = selectedOptionIdx === idx;
+
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setSelectedOptionIdx(idx)}
+                  className={`w-full text-left p-4 rounded-lg border transition-colors flex items-center gap-3.5 ${
+                    isSelected
+                      ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950'
+                      : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800'
+                  }`}
+                >
+                  <span
+                    className={`w-8 h-8 rounded-md flex items-center justify-center font-mono font-bold text-sm shrink-0 ${
+                      isSelected
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {optionLetters[idx]}
+                  </span>
+                  <span className="font-medium text-sm sm:text-base">{optionText}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-8 pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              disabled={isSubmittingTest}
+              onClick={handleQuitAndSubmitTest}
+              className="px-4 py-2.5 rounded-lg font-semibold text-xs sm:text-sm text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Quit &amp; Submit</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={selectedOptionIdx === null || isSubmittingTest}
+              onClick={handleNextQuestion}
+              className={`px-6 py-2.5 rounded-lg font-semibold text-sm flex items-center gap-2 transition-colors ${
+                selectedOptionIdx === null
+                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                  : currentQuestionIdx + 1 === testQuestions.length
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+              }`}
+            >
+              <span>
+                {currentQuestionIdx + 1 === testQuestions.length
+                  ? 'Finish & Submit Exam'
+                  : 'Next Question'}
+              </span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (studentStep === 'result' && activeResult) {
+    return (
+      <div className="max-w-3xl mx-auto bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+        <div
+          className={`p-6 sm:p-8 text-center text-white ${
+            activeResult.passed ? 'bg-emerald-700' : 'bg-rose-700'
+          }`}
+        >
+          <p className="text-xs font-semibold uppercase tracking-wider text-white/80 mb-2">
+            NIMS Exam Portal · Official Result Scorecard
+          </p>
+          <div className="w-14 h-14 bg-white/15 rounded-xl flex items-center justify-center mx-auto mb-3">
+            {activeResult.passed ? (
+              <Award className="w-8 h-8 text-white" />
+            ) : (
+              <XCircle className="w-8 h-8 text-white" />
+            )}
+          </div>
+          <p className="text-xs font-bold uppercase tracking-widest mb-1">
+            {activeResult.passed ? 'PASSED ASSESSMENT' : 'FAILED ASSESSMENT'}
+          </p>
+          <h2 className="text-3xl sm:text-4xl font-extrabold font-mono tabular-nums">
+            {activeResult.percentage}% Score
+          </h2>
+          <p className="text-white/90 text-sm mt-2">
+            {activeResult.passed
+              ? `Congratulations ${activeResult.studentName}. You met the ${
+                  activeResult.passingPercentage || 80
+                }% passing requirement.`
+              : `A minimum of ${
+                  activeResult.passingPercentage || 80
+                }% is required to pass this assessment.`}
+          </p>
+        </div>
+
+        <div className="p-6 sm:p-8 space-y-6">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pb-6 border-b border-slate-200 text-sm">
+            <div>
+              <span className="text-slate-500 block text-xs">Student Name</span>
+              <span className="font-semibold text-slate-900">{activeResult.studentName}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block text-xs">Roll Number</span>
+              <span className="font-semibold font-mono text-indigo-700">
+                {activeResult.studentRollNo}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block text-xs">Test ID</span>
+              <span className="font-semibold font-mono text-slate-800">{activeResult.testId}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block text-xs">Subject</span>
+              <span className="font-semibold text-slate-900">{activeResult.topic}</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-4 text-center">
+            <div className="p-4 rounded-lg border border-slate-200">
+              <span className="text-xs text-slate-500 block mb-1">Correct Answers</span>
+              <span className="text-xl sm:text-2xl font-bold text-emerald-700 font-mono tabular-nums">
+                {activeResult.correctAnswers}/{activeResult.totalQuestions}
+              </span>
+            </div>
+            <div className="p-4 rounded-lg border border-slate-200">
+              <span className="text-xs text-slate-500 block mb-1">Time Taken</span>
+              <span className="text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                {formatTime(activeResult.timeTakenSeconds)}
+              </span>
+            </div>
+            <div className="p-4 rounded-lg border border-slate-200">
+              <span className="text-xs text-slate-500 block mb-1">Outcome</span>
+              <span
+                className={`text-xl font-bold inline-flex items-center gap-1.5 ${
+                  activeResult.passed ? 'text-emerald-700' : 'text-rose-700'
+                }`}
+              >
+                {activeResult.passed ? (
+                  <CheckCircle2 className="w-5 h-5" />
+                ) : (
+                  <XCircle className="w-5 h-5" />
+                )}
+                <span>{activeResult.passed ? 'PASS' : 'FAIL'}</span>
+              </span>
+            </div>
+          </div>
+
+          {activeResult.autoSubmittedReason && activeResult.autoSubmittedReason !== 'Completed' && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                <strong>Submission Note:</strong> {activeResult.autoSubmittedReason}
+              </span>
+            </div>
+          )}
+
+          {activeResult.answerBreakdown && activeResult.answerBreakdown.length > 0 && (
+            <div className="border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowBreakdown((prev) => !prev)}
+                className="w-full flex items-center justify-between text-sm font-semibold text-slate-800 hover:text-indigo-700 py-1"
+              >
+                <span>Review Answer Breakdown ({activeResult.answerBreakdown.length} Questions)</span>
+                {showBreakdown ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </button>
+
+              {showBreakdown && (
+                <div className="mt-3 space-y-2.5">
+                  {activeResult.answerBreakdown.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className={`p-3.5 rounded-lg border text-sm ${
+                        item.isCorrect
+                          ? 'bg-emerald-50/50 border-emerald-200'
+                          : 'bg-rose-50/50 border-rose-200'
+                      }`}
+                    >
+                      <p className="font-semibold text-slate-900 mb-1">
+                        {idx + 1}. {item.question}
+                      </p>
+                      <p className="text-xs text-slate-700">
+                        Your Answer:{' '}
+                        <strong className={item.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
+                          {item.selectedOption}
+                        </strong>
+                      </p>
+                      {!item.isCorrect && (
+                        <p className="text-xs text-emerald-800 mt-0.5">
+                          Correct Answer: <strong>{item.correctOption}</strong>
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={resetStudentPortal}
+            className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Return to Student Lobby</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+};

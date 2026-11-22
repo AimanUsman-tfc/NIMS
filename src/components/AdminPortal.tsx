@@ -1,0 +1,1595 @@
+import React from 'react';
+import {
+  ShieldCheck,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+  Plus,
+  Upload,
+  Download,
+  Trash2,
+  Users,
+  BookOpen,
+  Lock,
+  Search,
+  Sparkles,
+  KeyRound,
+  RefreshCw,
+  DoorOpen,
+  Eye,
+  Mail,
+  UserCheck,
+  X,
+  Crown,
+  UserPlus,
+  UserX,
+  Key
+} from 'lucide-react';
+import { formatTime, ParsedMcq } from '../utils/examHelpers';
+import type {
+  AdminTab,
+  ExamResult,
+  FacultyAdmin,
+  LoggedInAdmin,
+  PowerAdminConfig,
+  Question,
+  TestRoom
+} from '../types';
+
+interface AdminPortalProps {
+  mode: 'adminLogin' | 'adminDashboard';
+  isAdminConfigLoaded: boolean;
+  powerAdminConfig: PowerAdminConfig | null;
+  loggedInAdmin: LoggedInAdmin | null;
+  adminLoginError: string;
+  setAdminLoginError: (val: string) => void;
+  showPowerResetView: boolean;
+  setShowPowerResetView: (val: boolean) => void;
+  initPowerName: string;
+  setInitPowerName: (val: string) => void;
+  initPowerEmail: string;
+  setInitPowerEmail: (val: string) => void;
+  initPowerPass: string;
+  setInitPowerPass: (val: string) => void;
+  initPowerRecoveryKey: string;
+  setInitPowerRecoveryKey: (val: string) => void;
+  handleInitializePowerAdmin: (e: React.FormEvent) => void;
+  resetPowerEmailInput: string;
+  setResetPowerEmailInput: (val: string) => void;
+  resetPowerKeyInput: string;
+  setResetPowerKeyInput: (val: string) => void;
+  resetPowerNewPassInput: string;
+  setResetPowerNewPassInput: (val: string) => void;
+  resetPowerNewKeyInput: string;
+  setResetPowerNewKeyInput: (val: string) => void;
+  handleResetPowerAdminViaRecovery: (e: React.FormEvent) => void;
+  adminIdentifierInput: string;
+  setAdminIdentifierInput: (val: string) => void;
+  adminPassInput: string;
+  setAdminPassInput: (val: string) => void;
+  handleUnifiedAdminLogin: (e: React.FormEvent) => void;
+  handleGoogleAdminSignIn: () => void;
+  // Dashboard props
+  adminTab: AdminTab;
+  setAdminTab: (tab: AdminTab) => void;
+  selectedSubmissionModal: ExamResult | null;
+  setSelectedSubmissionModal: (sub: ExamResult | null) => void;
+  scopedSubmissions: ExamResult[];
+  filteredSubmissions: ExamResult[];
+  scopedTestRooms: TestRoom[];
+  filteredTestRooms: TestRoom[];
+  scopedQuestions: Question[];
+  scopedTopics: string[];
+  facultyAdmins: FacultyAdmin[];
+  getFacultyKey: (faculty: FacultyAdmin) => string;
+  searchQuery: string;
+  setSearchQuery: (val: string) => void;
+  filterTestId: string;
+  setFilterTestId: (val: string) => void;
+  filterStatus: string;
+  setFilterStatus: (val: string) => void;
+  filterInstructorKey: string;
+  setFilterInstructorKey: (val: string) => void;
+  handleExportResultsCsv: () => void;
+  // Room creation
+  newRoomId: string;
+  setNewRoomId: (val: string) => void;
+  newRoomPass: string;
+  setNewRoomPass: (val: string) => void;
+  newRoomTopic: string;
+  setNewRoomTopic: (val: string) => void;
+  newRoomQCount: number;
+  setNewRoomQCount: (val: number) => void;
+  newRoomDuration: number;
+  setNewRoomDuration: (val: number) => void;
+  newRoomPassPct: number;
+  setNewRoomPassPct: (val: number) => void;
+  handleCreateTestRoom: (e: React.FormEvent) => void;
+  handleDeleteTestRoom: (id: string) => void;
+  // Question bank
+  qEntryMode: 'ai' | 'single';
+  setQEntryMode: (mode: 'ai' | 'single') => void;
+  targetTopic: string;
+  setTargetTopic: (val: string) => void;
+  customTopicInput: string;
+  setCustomTopicInput: (val: string) => void;
+  aiPasteText: string;
+  setAiPasteText: (val: string) => void;
+  aiParsedPreview: ParsedMcq[];
+  handleImportAiQuestions: (e: React.FormEvent) => void;
+  newQText: string;
+  setNewQText: (val: string) => void;
+  newQOptions: string[];
+  setNewQOptions: (val: string[]) => void;
+  newQCorrect: number;
+  setNewQCorrect: (val: number) => void;
+  handleAddSingleQuestion: (e: React.FormEvent) => void;
+  handleDeleteQuestion: (id: string) => void;
+  // Power admin management
+  newSubName: string;
+  setNewSubName: (val: string) => void;
+  newSubPass: string;
+  setNewSubPass: (val: string) => void;
+  newSubDept: string;
+  setNewSubDept: (val: string) => void;
+  handleCreateFacultyAdmin: (e: React.FormEvent) => void;
+  resetSubId: string | null;
+  setResetSubId: (val: string | null) => void;
+  resetSubNewPass: string;
+  setResetSubNewPass: (val: string) => void;
+  handleResetFacultyPassword: (faculty: FacultyAdmin) => void;
+  handleToggleFacultyStatus: (faculty: FacultyAdmin) => void;
+  handleDeleteFacultyAdmin: (id: string) => void;
+  powerNewPassInput: string;
+  setPowerNewPassInput: (val: string) => void;
+  powerNewRecoveryKeyInput: string;
+  setPowerNewRecoveryKeyInput: (val: string) => void;
+  handleChangePowerAdminPassword: (e: React.FormEvent) => void;
+}
+
+export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
+  const {
+    mode,
+    isAdminConfigLoaded,
+    powerAdminConfig,
+    loggedInAdmin,
+    adminLoginError,
+    setAdminLoginError,
+    showPowerResetView,
+    setShowPowerResetView,
+    initPowerName,
+    setInitPowerName,
+    initPowerEmail,
+    setInitPowerEmail,
+    initPowerPass,
+    setInitPowerPass,
+    initPowerRecoveryKey,
+    setInitPowerRecoveryKey,
+    handleInitializePowerAdmin,
+    resetPowerEmailInput,
+    setResetPowerEmailInput,
+    resetPowerKeyInput,
+    setResetPowerKeyInput,
+    resetPowerNewPassInput,
+    setResetPowerNewPassInput,
+    resetPowerNewKeyInput,
+    setResetPowerNewKeyInput,
+    handleResetPowerAdminViaRecovery,
+    adminIdentifierInput,
+    setAdminIdentifierInput,
+    adminPassInput,
+    setAdminPassInput,
+    handleUnifiedAdminLogin,
+    handleGoogleAdminSignIn,
+    adminTab,
+    setAdminTab,
+    selectedSubmissionModal,
+    setSelectedSubmissionModal,
+    scopedSubmissions,
+    filteredSubmissions,
+    scopedTestRooms,
+    filteredTestRooms,
+    scopedQuestions,
+    scopedTopics,
+    facultyAdmins,
+    getFacultyKey,
+    searchQuery,
+    setSearchQuery,
+    filterTestId,
+    setFilterTestId,
+    filterStatus,
+    setFilterStatus,
+    filterInstructorKey,
+    setFilterInstructorKey,
+    handleExportResultsCsv,
+    newRoomId,
+    setNewRoomId,
+    newRoomPass,
+    setNewRoomPass,
+    newRoomTopic,
+    setNewRoomTopic,
+    newRoomQCount,
+    setNewRoomQCount,
+    newRoomDuration,
+    setNewRoomDuration,
+    newRoomPassPct,
+    setNewRoomPassPct,
+    handleCreateTestRoom,
+    handleDeleteTestRoom,
+    qEntryMode,
+    setQEntryMode,
+    targetTopic,
+    setTargetTopic,
+    customTopicInput,
+    setCustomTopicInput,
+    aiPasteText,
+    setAiPasteText,
+    aiParsedPreview,
+    handleImportAiQuestions,
+    newQText,
+    setNewQText,
+    newQOptions,
+    setNewQOptions,
+    newQCorrect,
+    setNewQCorrect,
+    handleAddSingleQuestion,
+    handleDeleteQuestion,
+    newSubName,
+    setNewSubName,
+    newSubPass,
+    setNewSubPass,
+    newSubDept,
+    setNewSubDept,
+    handleCreateFacultyAdmin,
+    resetSubId,
+    setResetSubId,
+    resetSubNewPass,
+    setResetSubNewPass,
+    handleResetFacultyPassword,
+    handleToggleFacultyStatus,
+    handleDeleteFacultyAdmin,
+    powerNewPassInput,
+    setPowerNewPassInput,
+    powerNewRecoveryKeyInput,
+    setPowerNewRecoveryKeyInput,
+    handleChangePowerAdminPassword
+  } = props;
+
+  if (mode === 'adminLogin') {
+    return (
+      <div className="max-w-md mx-auto bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-xs">
+        {isAdminConfigLoaded && !powerAdminConfig ? (
+          <>
+            <div className="mb-6">
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-700 mb-2">
+                <Crown className="w-4 h-4" />
+                <span>One-Time System Setup</span>
+              </div>
+              <h2 className="text-2xl font-bold text-slate-900">Initialize Power Admin</h2>
+              <p className="text-slate-500 text-sm mt-1">
+                Create the master Power Admin account or sign in directly with your authorized Google Admin account.
+              </p>
+            </div>
+
+            {adminLoginError && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-lg flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>{adminLoginError}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleGoogleAdminSignIn}
+              className="w-full mb-4 py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm rounded-lg border border-slate-300 flex items-center justify-center gap-2 transition-colors"
+            >
+              <ShieldCheck className="w-4 h-4 text-indigo-600" />
+              <span>Sign In with Authorized Google Admin</span>
+            </button>
+
+            <div className="relative flex py-2 items-center mb-4">
+              <div className="grow border-t border-slate-200" />
+              <span className="shrink mx-3 text-xs text-slate-400">or configure local credentials</span>
+              <div className="grow border-t border-slate-200" />
+            </div>
+
+            <form onSubmit={handleInitializePowerAdmin} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Power Admin Full Name
+                </label>
+                <div className="relative">
+                  <UserCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter full name"
+                    value={initPowerName}
+                    onChange={(e) => setInitPowerName(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Power Admin Email
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="email"
+                    required
+                    placeholder="admin@nims.edu"
+                    value={initPowerEmail}
+                    onChange={(e) => setInitPowerEmail(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Master Password
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="password"
+                    required
+                    placeholder="Minimum 6 characters"
+                    value={initPowerPass}
+                    onChange={(e) => setInitPowerPass(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Master Recovery Key
+                </label>
+                <div className="relative">
+                  <Key className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Secret recovery phrase or PIN"
+                    value={initPowerRecoveryKey}
+                    onChange={(e) => setInitPowerRecoveryKey(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none font-mono"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
+              >
+                <Crown className="w-4 h-4 text-amber-400" />
+                <span>Initialize &amp; Lock Power Admin</span>
+              </button>
+            </form>
+          </>
+        ) : showPowerResetView ? (
+          <>
+            <div className="mb-6">
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-700 mb-2">
+                <Key className="w-4 h-4" />
+                <span>Master Account Recovery</span>
+              </div>
+              <h2 className="text-2xl font-bold text-slate-900">Reset Power Admin Password</h2>
+              <p className="text-slate-500 text-sm mt-1">
+                Verify your Power Admin email and Master Recovery Key to set a new password.
+              </p>
+            </div>
+
+            {adminLoginError && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-lg flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>{adminLoginError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleResetPowerAdminViaRecovery} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Registered Power Admin Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="Enter registered email"
+                  value={resetPowerEmailInput}
+                  onChange={(e) => setResetPowerEmailInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none"
+                />
+              </div>
+
+              {powerAdminConfig?.recoveryKeyHash && (
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Master Recovery Key
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    placeholder="Enter Master Recovery Key"
+                    value={resetPowerKeyInput}
+                    onChange={(e) => setResetPowerKeyInput(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none font-mono"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  New Master Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Minimum 6 characters"
+                  value={resetPowerNewPassInput}
+                  onChange={(e) => setResetPowerNewPassInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  New Master Recovery Key (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Leave blank to keep current key"
+                  value={resetPowerNewKeyInput}
+                  onChange={(e) => setResetPowerNewKeyInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none font-mono"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Reset Password &amp; Sign In</span>
+              </button>
+            </form>
+
+            <div className="mt-5 pt-4 border-t border-slate-200 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPowerResetView(false);
+                  setAdminLoginError('');
+                }}
+                className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline"
+              >
+                Back to Admin Login
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mb-6">
+              <div className="w-11 h-11 bg-slate-900 text-white rounded-lg flex items-center justify-center mb-4">
+                <Lock className="w-5 h-5" />
+              </div>
+              <h2 className="text-2xl font-bold text-slate-900">NIMS Admin Login</h2>
+              <p className="text-slate-500 text-sm mt-1">
+                Sign in with Teacher Name &amp; Password, Power Admin Email, or Google Admin.
+              </p>
+            </div>
+
+            {adminLoginError && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-lg flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>{adminLoginError}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleGoogleAdminSignIn}
+              className="w-full mb-4 py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm rounded-lg border border-slate-300 flex items-center justify-center gap-2 transition-colors"
+            >
+              <ShieldCheck className="w-4 h-4 text-indigo-600" />
+              <span>Sign In with Google Admin</span>
+            </button>
+
+            <div className="relative flex py-1.5 items-center mb-4">
+              <div className="grow border-t border-slate-200" />
+              <span className="shrink mx-3 text-xs text-slate-400">or credentials</span>
+              <div className="grow border-t border-slate-200" />
+            </div>
+
+            <form onSubmit={handleUnifiedAdminLogin} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Teacher Name / Power Admin Email
+                </label>
+                <div className="relative">
+                  <UserCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Teacher Name or Email"
+                    value={adminIdentifierInput}
+                    onChange={(e) => setAdminIdentifierInput(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">Password</label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="password"
+                    required
+                    placeholder="Enter password"
+                    value={adminPassInput}
+                    onChange={(e) => setAdminPassInput(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Sign In to Admin Console</span>
+              </button>
+            </form>
+
+            <div className="mt-5 pt-4 border-t border-slate-200 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPowerResetView(true);
+                  setAdminLoginError('');
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:underline"
+              >
+                <Key className="w-3.5 h-3.5" />
+                <span>Reset Power Admin Password (Recovery Key)</span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  if (mode === 'adminDashboard' && loggedInAdmin) {
+    return (
+      <div className="space-y-6">
+        {/* Answer Sheet Inspection Modal */}
+        {selectedSubmissionModal && (
+          <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+            <div className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden">
+              <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                  <p className="text-xs text-indigo-300 font-semibold">
+                    NIMS Exam Answer Sheet · {selectedSubmissionModal.testId}
+                  </p>
+                  <h3 className="text-lg font-bold mt-0.5">
+                    {selectedSubmissionModal.studentName} ({selectedSubmissionModal.studentRollNo})
+                  </h3>
+                  <p className="text-xs text-slate-300">{selectedSubmissionModal.studentEmail}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSubmissionModal(null)}
+                  className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-3 flex-1">
+                <div className="grid grid-cols-3 gap-3 text-center bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
+                  <div>
+                    <span className="text-slate-500 block">Score</span>
+                    <strong className="text-sm text-slate-900 font-mono tabular-nums">
+                      {selectedSubmissionModal.correctAnswers}/{selectedSubmissionModal.totalQuestions}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Percentage</span>
+                    <strong className="text-sm text-indigo-700 font-mono tabular-nums">
+                      {selectedSubmissionModal.percentage}%
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Status</span>
+                    <strong
+                      className={`text-sm ${
+                        selectedSubmissionModal.passed ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {selectedSubmissionModal.passed ? 'PASSED' : 'FAILED'}
+                    </strong>
+                  </div>
+                </div>
+
+                {selectedSubmissionModal.answerBreakdown &&
+                selectedSubmissionModal.answerBreakdown.length > 0 ? (
+                  selectedSubmissionModal.answerBreakdown.map((item, i) => (
+                    <div
+                      key={i}
+                      className={`p-3.5 rounded-lg border text-sm ${
+                        item.isCorrect
+                          ? 'bg-emerald-50/50 border-emerald-200'
+                          : 'bg-rose-50/50 border-rose-200'
+                      }`}
+                    >
+                      <p className="font-semibold text-slate-900 mb-1">
+                        Q{i + 1}. {item.question}
+                      </p>
+                      <p className="text-xs text-slate-700">
+                        Student Answer:{' '}
+                        <strong className={item.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
+                          {item.selectedOption}
+                        </strong>
+                      </p>
+                      {!item.isCorrect && (
+                        <p className="text-xs text-emerald-800 mt-0.5">
+                          Correct Answer: <strong>{item.correctOption}</strong>
+                        </p>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-xs text-slate-500 text-center py-6">
+                    Detailed breakdown is stored for newly submitted exams.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Top Dashboard Header & KPI Strip */}
+        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200">
+            <div>
+              <p className="text-xs font-semibold text-slate-500 mb-1 flex items-center gap-1.5">
+                {loggedInAdmin.role === 'power' ? (
+                  <Crown className="w-3.5 h-3.5 text-amber-600" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
+                )}
+                <span>
+                  {loggedInAdmin.role === 'power' ? 'Power Admin' : 'Teacher Admin'} ·{' '}
+                  {loggedInAdmin.name}
+                  {loggedInAdmin.email
+                    ? ` (${loggedInAdmin.email})`
+                    : loggedInAdmin.department
+                    ? ` · ${loggedInAdmin.department}`
+                    : ''}
+                </span>
+              </p>
+              <h2 className="text-2xl font-bold text-slate-900">NIMS Exam Administration</h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setAdminTab('results')}
+                className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  adminTab === 'results'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Results ({scopedSubmissions.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminTab('rooms')}
+                className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  adminTab === 'rooms'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <DoorOpen className="w-3.5 h-3.5" />
+                <span>Test Rooms ({scopedTestRooms.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminTab('questions')}
+                className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  adminTab === 'questions'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Question Bank ({scopedQuestions.length})</span>
+              </button>
+              {loggedInAdmin.role === 'power' && (
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('admins')}
+                  className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                    adminTab === 'admins'
+                      ? 'bg-white text-amber-800 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>Admins ({facultyAdmins.length})</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 pt-5">
+            <div>
+              <span className="text-xs text-slate-500 block">
+                {loggedInAdmin.role === 'power' ? 'Total Test Rooms' : 'My Test Rooms'}
+              </span>
+              <p className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1">
+                {scopedTestRooms.length}
+              </p>
+            </div>
+            <div>
+              <span className="text-xs text-slate-500 block">
+                {loggedInAdmin.role === 'power' ? 'Total Submissions' : 'My Submissions'}
+              </span>
+              <p className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1">
+                {scopedSubmissions.length}
+              </p>
+            </div>
+            <div>
+              <span className="text-xs text-slate-500 block">Passed Students</span>
+              <p className="text-2xl font-bold text-emerald-700 font-mono tabular-nums mt-1">
+                {scopedSubmissions.filter((s) => s.passed).length}
+              </p>
+            </div>
+            <div>
+              <span className="text-xs text-slate-500 block">Failed Students</span>
+              <p className="text-2xl font-bold text-rose-700 font-mono tabular-nums mt-1">
+                {scopedSubmissions.filter((s) => !s.passed).length}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* TAB 1: STUDENT RESULTS */}
+        {adminTab === 'results' && (
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex flex-wrap gap-3 flex-1">
+                <div className="relative flex-1 min-w-[200px] max-w-xs">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    placeholder="Search Name, Roll No, Email..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+
+                <select
+                  value={filterTestId}
+                  onChange={(e) => setFilterTestId(e.target.value)}
+                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white outline-none font-mono"
+                >
+                  <option value="ALL">All Test IDs</option>
+                  {scopedTestRooms.map((r) => (
+                    <option key={r.id} value={r.testId}>
+                      {r.testId}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value)}
+                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white outline-none"
+                >
+                  <option value="ALL">All Status</option>
+                  <option value="PASS">Passed Only</option>
+                  <option value="FAIL">Failed Only</option>
+                </select>
+
+                {loggedInAdmin.role === 'power' && (
+                  <select
+                    value={filterInstructorKey}
+                    onChange={(e) => setFilterInstructorKey(e.target.value)}
+                    className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 outline-none font-medium"
+                  >
+                    <option value="ALL">All Instructors</option>
+                    {powerAdminConfig?.email && (
+                      <option value={powerAdminConfig.email.toLowerCase()}>
+                        {powerAdminConfig.name} (Power Admin)
+                      </option>
+                    )}
+                    {facultyAdmins.map((f) => (
+                      <option key={f.id} value={getFacultyKey(f)}>
+                        {f.name} ({f.department || 'Teacher'})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleExportResultsCsv}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export CSV</span>
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
+                    <th className="py-3 px-4">Student &amp; Roll No</th>
+                    <th className="py-3 px-4">Email</th>
+                    <th className="py-3 px-4">Test ID / Subject</th>
+                    {loggedInAdmin.role === 'power' && <th className="py-3 px-4">Instructor</th>}
+                    <th className="py-3 px-4 text-right">Score</th>
+                    <th className="py-3 px-4 text-right">%</th>
+                    <th className="py-3 px-4">Time &amp; Warnings</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Answer Sheet</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredSubmissions.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={loggedInAdmin.role === 'power' ? 9 : 8}
+                        className="py-12 text-center text-slate-400"
+                      >
+                        No student exam submissions recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredSubmissions.map((sub, i) => (
+                      <tr key={sub.id || i} className="hover:bg-slate-50 transition-colors">
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-slate-900">{sub.studentName}</div>
+                          <div className="text-xs font-mono text-indigo-700">{sub.studentRollNo}</div>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600">{sub.studentEmail}</td>
+                        <td className="py-3 px-4">
+                          <span className="font-mono text-xs font-semibold text-slate-900">
+                            {sub.testId || 'N/A'}
+                          </span>
+                          <div className="text-xs text-slate-500">{sub.topic}</div>
+                        </td>
+                        {loggedInAdmin.role === 'power' && (
+                          <td className="py-3 px-4 text-xs text-slate-700">
+                            {sub.ownerName || 'Power Admin'}
+                          </td>
+                        )}
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-medium">
+                          {sub.correctAnswers}/{sub.totalQuestions}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-slate-900">
+                          {sub.percentage}%
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-mono text-xs text-slate-700 tabular-nums">
+                            {formatTime(sub.timeTakenSeconds)}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {sub.tabWarnings > 0 ? `${sub.tabWarnings} warnings` : 'Clean'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs font-bold ${
+                              sub.passed ? 'text-emerald-700' : 'text-rose-700'
+                            }`}
+                          >
+                            {sub.passed ? (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            ) : (
+                              <XCircle className="w-3.5 h-3.5" />
+                            )}
+                            <span>{sub.passed ? 'PASSED' : 'FAILED'}</span>
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSubmissionModal(sub)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-md transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: TEST ROOMS */}
+        {adminTab === 'rooms' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 shadow-xs h-fit">
+              <h3 className="text-lg font-bold text-slate-900 mb-1">Create Class Test Room</h3>
+              <p className="text-xs text-slate-500 mb-4">
+                Share Test ID &amp; Password with your class. Students receive a 1-hour lock after attempting.
+              </p>
+
+              <form onSubmit={handleCreateTestRoom} className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Test ID
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="BSIT-CN-01"
+                      value={newRoomId}
+                      onChange={(e) => setNewRoomId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 font-mono uppercase outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Test Password
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Room password"
+                      value={newRoomPass}
+                      onChange={(e) => setNewRoomPass(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 font-mono outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Subject / Topic
+                  </label>
+                  {scopedTopics.length === 0 ? (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
+                      Add questions in the{' '}
+                      <button
+                        type="button"
+                        onClick={() => setAdminTab('questions')}
+                        className="font-bold underline text-indigo-700"
+                      >
+                        Question Bank
+                      </button>{' '}
+                      first.
+                    </div>
+                  ) : (
+                    <select
+                      value={newRoomTopic}
+                      onChange={(e) => setNewRoomTopic(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white outline-none"
+                    >
+                      {scopedTopics.map((t) => (
+                        <option key={t} value={t}>
+                          {t} ({scopedQuestions.filter((q) => q.topic === t).length} MCQs)
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Questions
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      required
+                      value={newRoomQCount}
+                      onChange={(e) => setNewRoomQCount(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 font-mono outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Minutes
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="180"
+                      required
+                      value={newRoomDuration}
+                      onChange={(e) => setNewRoomDuration(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 font-mono outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Pass %
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100"
+                      required
+                      value={newRoomPassPct}
+                      onChange={(e) => setNewRoomPassPct(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 font-mono outline-none"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={scopedTopics.length === 0}
+                  className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create Test Room</span>
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-7 space-y-3">
+              {loggedInAdmin.role === 'power' && (
+                <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex items-center justify-between gap-3">
+                  <span className="text-xs font-semibold text-slate-600">
+                    Filter by Instructor
+                  </span>
+                  <select
+                    value={filterInstructorKey}
+                    onChange={(e) => setFilterInstructorKey(e.target.value)}
+                    className="px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white text-slate-800 outline-none font-medium"
+                  >
+                    <option value="ALL">All Instructors ({scopedTestRooms.length})</option>
+                    {powerAdminConfig?.email && (
+                      <option value={powerAdminConfig.email.toLowerCase()}>
+                        {powerAdminConfig.name} (Power Admin)
+                      </option>
+                    )}
+                    {facultyAdmins.map((f) => (
+                      <option key={f.id} value={getFacultyKey(f)}>
+                        {f.name} ({f.department || 'Teacher'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-200 shadow-xs">
+                {filteredTestRooms.length === 0 ? (
+                  <div className="p-10 text-center text-sm text-slate-400">
+                    No Test Rooms found. Create a room on the left.
+                  </div>
+                ) : (
+                  filteredTestRooms.map((room) => (
+                    <div
+                      key={room.id}
+                      className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                          <span className="font-bold text-indigo-700">{room.testId}</span>
+                          <span className="text-slate-300">·</span>
+                          <span className="text-slate-600">
+                            Password: <strong className="text-slate-900">{room.testPassword}</strong>
+                          </span>
+                          {loggedInAdmin.role === 'power' && (
+                            <>
+                              <span className="text-slate-300">·</span>
+                              <span className="font-sans text-slate-500">
+                                By {room.ownerName || 'Power Admin'}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <h4 className="font-bold text-slate-900 text-base mt-1">{room.topic}</h4>
+                        <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                          {room.questionsPerStudent} Random MCQs · {room.durationMinutes} Mins · Pass {room.passingPercentage}%
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTestRoom(room.id)}
+                        className="self-end sm:self-center p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                        title="Delete Test Room"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: QUESTION BANK */}
+        {adminTab === 'questions' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 shadow-xs h-fit">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-bold text-slate-900">Add Questions</h3>
+                <div className="flex bg-slate-100 p-1 rounded-lg text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setQEntryMode('ai')}
+                    className={`px-3 py-1.5 rounded-md flex items-center gap-1 transition-colors ${
+                      qEntryMode === 'ai' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Smart AI Paste</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQEntryMode('single')}
+                    className={`px-3 py-1.5 rounded-md transition-colors ${
+                      qEntryMode === 'single'
+                        ? 'bg-white text-indigo-700 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Single MCQ
+                  </button>
+                </div>
+              </div>
+
+              <div className="mb-4">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Subject / Topic
+                </label>
+                <select
+                  value={targetTopic}
+                  onChange={(e) => setTargetTopic(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white outline-none"
+                >
+                  {scopedTopics.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                  <option value="__NEW__">+ Create New Topic...</option>
+                </select>
+
+                {targetTopic === '__NEW__' && (
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter new subject name..."
+                    value={customTopicInput}
+                    onChange={(e) => setCustomTopicInput(e.target.value)}
+                    className="w-full mt-2 px-3 py-2 text-sm rounded-lg border border-indigo-400 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                )}
+              </div>
+
+              {qEntryMode === 'ai' ? (
+                <form onSubmit={handleImportAiQuestions} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Paste Directly from ChatGPT or Gemini
+                    </label>
+                    <p className="text-xs text-slate-500 mb-2">
+                      Include options (A–D) and <code className="bg-slate-100 px-1 rounded">Answer: B</code>.
+                    </p>
+                    <textarea
+                      rows={7}
+                      required
+                      placeholder={`1. Which protocol is used to send emails?\nA) HTTP\nB) SMTP\nC) FTP\nD) SNMP\nAnswer: B`}
+                      value={aiPasteText}
+                      onChange={(e) => setAiPasteText(e.target.value)}
+                      className="w-full p-3 text-xs font-mono rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  {aiParsedPreview.length > 0 && (
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900">
+                      <p className="font-semibold flex items-center gap-1.5 mb-1">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        <span>
+                          Detected {aiParsedPreview.length} Valid MCQ
+                          {aiParsedPreview.length > 1 ? 's' : ''}
+                        </span>
+                      </p>
+                      <p className="text-emerald-800 truncate">
+                        Sample: {aiParsedPreview[0].question} (Ans:{' '}
+                        {['A', 'B', 'C', 'D'][aiParsedPreview[0].correctIndex]})
+                      </p>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>Import {aiParsedPreview.length || ''} AI Questions</span>
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleAddSingleQuestion} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Question Statement
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      placeholder="Type your MCQ question here..."
+                      value={newQText}
+                      onChange={(e) => setNewQText(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Options (Select Correct Answer)
+                    </label>
+                    {newQOptions.map((optVal, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="correctOptionRadio"
+                          checked={newQCorrect === idx}
+                          onChange={() => setNewQCorrect(idx)}
+                          className="w-4 h-4 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder={`Option ${['A', 'B', 'C', 'D'][idx]}`}
+                          value={optVal}
+                          onChange={(e) => {
+                            const copy = [...newQOptions];
+                            copy[idx] = e.target.value;
+                            setNewQOptions(copy);
+                          }}
+                          className={`flex-1 px-3 py-2 text-sm rounded-lg border outline-none ${
+                            newQCorrect === idx
+                              ? 'border-emerald-500 bg-emerald-50/40'
+                              : 'border-slate-300'
+                          }`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Save Question</span>
+                  </button>
+                </form>
+              )}
+            </div>
+
+            <div className="lg:col-span-7 space-y-4">
+              {scopedTopics.length === 0 ? (
+                <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-400">
+                  Your Question Bank is empty. Create a topic and add or paste MCQs on the left.
+                </div>
+              ) : (
+                scopedTopics.map((topicName) => {
+                  const topicQs = scopedQuestions.filter((q) => q.topic === topicName);
+                  return (
+                    <div
+                      key={topicName}
+                      className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs"
+                    >
+                      <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
+                        <h4 className="font-bold text-slate-900 flex items-center gap-2">
+                          <BookOpen className="w-4 h-4 text-indigo-600" />
+                          <span>{topicName}</span>
+                        </h4>
+                        <span className="text-xs font-mono tabular-nums text-slate-500">
+                          {topicQs.length} MCQs
+                        </span>
+                      </div>
+
+                      <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto pr-1">
+                        {topicQs.map((q, idx) => (
+                          <div
+                            key={q.id}
+                            className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
+                          >
+                            <div className="text-sm min-w-0">
+                              <p className="font-semibold text-slate-900 mb-1.5">
+                                {idx + 1}. {q.question}
+                                {loggedInAdmin.role === 'power' && q.ownerName && (
+                                  <span className="ml-2 text-xs font-normal text-slate-500">
+                                    · {q.ownerName}
+                                  </span>
+                                )}
+                              </p>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-xs">
+                                {q.options.map((opt, oIdx) => (
+                                  <span
+                                    key={oIdx}
+                                    className={`px-2 py-1 rounded ${
+                                      oIdx === q.correctIndex
+                                        ? 'bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200'
+                                        : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {['A', 'B', 'C', 'D'][oIdx]}: {opt}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteQuestion(q.id)}
+                              title="Delete Question"
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors shrink-0"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: MANAGE ADMINS (POWER ADMIN ONLY) */}
+        {adminTab === 'admins' && loggedInAdmin.role === 'power' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 space-y-6">
+              <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+                <div className="flex items-center gap-2 mb-1">
+                  <UserPlus className="w-5 h-5 text-indigo-600" />
+                  <h3 className="text-lg font-bold text-slate-900">Create Teacher Account</h3>
+                </div>
+                <p className="text-xs text-slate-500 mb-4">
+                  Assign a unique Teacher Name and Password for scoped instructor access.
+                </p>
+
+                <form onSubmit={handleCreateFacultyAdmin} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Teacher Login Name (Unique)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Enter teacher full name"
+                      value={newSubName}
+                      onChange={(e) => setNewSubName(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Assigned Password
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      placeholder="Minimum 4 characters"
+                      value={newSubPass}
+                      onChange={(e) => setNewSubPass(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Department (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="BSIT Department"
+                      value={newSubDept}
+                      onChange={(e) => setNewSubDept(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    <span>Create Teacher Login</span>
+                  </button>
+                </form>
+              </div>
+
+              {powerAdminConfig && (
+                <div className="bg-white rounded-xl border border-amber-200 p-6 shadow-xs">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Crown className="w-5 h-5 text-amber-600" />
+                    <h3 className="text-base font-bold text-slate-900">
+                      Power Admin Security
+                    </h3>
+                  </div>
+                  <div className="text-xs text-slate-600 space-y-1 mb-4 pb-3 border-b border-slate-200">
+                    <div>
+                      Name: <strong className="text-slate-900">{powerAdminConfig.name}</strong>
+                    </div>
+                    <div>
+                      Email: <strong className="font-mono text-slate-900">{powerAdminConfig.email}</strong>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleChangePowerAdminPassword} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Update Master Password
+                      </label>
+                      <input
+                        type="password"
+                        placeholder="New master password (min 6 chars)"
+                        value={powerNewPassInput}
+                        onChange={(e) => setPowerNewPassInput(e.target.value)}
+                        className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Update Master Recovery Key
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="New recovery phrase or PIN (min 4 chars)"
+                        value={powerNewRecoveryKeyInput}
+                        onChange={(e) => setPowerNewRecoveryKeyInput(e.target.value)}
+                        className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none font-mono"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors"
+                    >
+                      Save Security Settings
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-7">
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
+                  <h3 className="font-bold text-slate-900">
+                    Faculty Admin Accounts ({facultyAdmins.length})
+                  </h3>
+                </div>
+
+                {facultyAdmins.length === 0 ? (
+                  <div className="text-center py-12 text-slate-400 text-sm">
+                    No Faculty Admin accounts created yet.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200">
+                    {facultyAdmins.map((faculty) => (
+                      <div key={faculty.id} className="py-4 first:pt-0 last:pb-0 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="font-bold text-slate-900">{faculty.name}</h4>
+                              <span
+                                className={`text-xs font-semibold ${
+                                  faculty.status === 'suspended'
+                                    ? 'text-rose-700'
+                                    : 'text-emerald-700'
+                                }`}
+                              >
+                                · {faculty.status === 'suspended' ? 'Suspended' : 'Active'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {faculty.department || 'BSIT Department'} · Created{' '}
+                              {new Date(faculty.createdAt).toLocaleDateString()}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResetSubId(resetSubId === faculty.id ? null : faculty.id);
+                                setResetSubNewPass('');
+                              }}
+                              className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg flex items-center gap-1 transition-colors"
+                            >
+                              <Key className="w-3.5 h-3.5" />
+                              <span>Reset Pass</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleFacultyStatus(faculty)}
+                              className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors ${
+                                faculty.status === 'suspended'
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  : 'bg-amber-100 hover:bg-amber-200 text-amber-900'
+                              }`}
+                            >
+                              {faculty.status === 'suspended' ? (
+                                <>
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  <span>Activate</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserX className="w-3.5 h-3.5" />
+                                  <span>Suspend</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteFacultyAdmin(faculty.id)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                              title="Delete Faculty Admin"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {resetSubId === faculty.id && (
+                          <div className="pt-2 flex items-center gap-2">
+                            <input
+                              type="password"
+                              placeholder="Enter new password"
+                              value={resetSubNewPass}
+                              onChange={(e) => setResetSubNewPass(e.target.value)}
+                              className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleResetFacultyPassword(faculty)}
+                              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return null;
+};

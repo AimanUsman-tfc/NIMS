@@ -1,0 +1,153 @@
+{
+  "entities": {
+    "TestRoom": {
+      "title": "TestRoom",
+      "description": "An examination room configured with a unique Test ID, password, subject topic, question count, duration, and passing criteria.",
+      "type": "object",
+      "properties": {
+        "testId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[A-Z0-9_-]+$" },
+        "testPassword": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "questionsPerStudent": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "passingPercentage": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerKey": { "type": "string", "maxLength": 160 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["testId", "testPassword", "topic", "questionsPerStudent", "durationMinutes", "passingPercentage", "ownerUid", "createdAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "A multiple-choice question belonging to a subject topic.",
+      "type": "object",
+      "properties": {
+        "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "question": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "options": { "type": "array" },
+        "correctIndex": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerKey": { "type": "string", "maxLength": 160 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["topic", "question", "options", "correctIndex", "ownerUid", "createdAt"]
+    },
+    "ExamResult": {
+      "title": "ExamResult",
+      "description": "Official exam submission record and answer breakdown for a student attempt.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentRollNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "studentEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "testId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerKey": { "type": "string", "maxLength": 160 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "correctAnswers": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "percentage": { "type": "number" },
+        "passingPercentage": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "timeTakenSeconds": { "type": "number" },
+        "tabWarnings": { "type": "number" },
+        "autoSubmittedReason": { "type": "string", "maxLength": 200 },
+        "answerBreakdown": { "type": "array" },
+        "startedAt": { "type": "number" },
+        "submittedAt": { "type": "number" }
+      },
+      "required": ["studentUid", "studentName", "studentRollNo", "studentEmail", "testId", "topic", "correctAnswers", "totalQuestions", "percentage", "passed", "timeTakenSeconds", "submittedAt"]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Locked student identity record storing full name and BSIT roll number.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "rollNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "email", "name", "rollNo", "updatedAt"]
+    },
+    "PowerAdminConfig": {
+      "title": "PowerAdminConfig",
+      "description": "Master Power Admin configuration for NIMS Exam Portal.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "passwordHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "recoveryKeyHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "name", "email", "passwordHash", "recoveryKeyHash", "createdAt"]
+    },
+    "FacultyAdmin": {
+      "title": "FacultyAdmin",
+      "description": "Instructor admin account managed by the Power Admin.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "identifier": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "passwordHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "department": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["name", "identifier", "passwordHash", "status", "createdByUid", "createdAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Verified admin UID registry for role-based access control.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["power", "faculty"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["role", "name", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/testRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/TestRoom" },
+      "description": "Exam rooms created by instructors and joined by students."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Subject-categorized MCQ question bank."
+    },
+    "/results/{resultId}": {
+      "schema": { "$ref": "#/entities/ExamResult" },
+      "description": "Student exam submissions and detailed answer breakdowns."
+    },
+    "/student_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Student identity profiles keyed by authenticated UID."
+    },
+    "/nims_config/{configId}": {
+      "schema": { "$ref": "#/entities/PowerAdminConfig" },
+      "description": "Master Power Admin configuration document."
+    },
+    "/faculty_admins/{facultyId}": {
+      "schema": { "$ref": "#/entities/FacultyAdmin" },
+      "description": "Instructor admin accounts created by the Power Admin."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Admin role mapping keyed by Firebase Auth UID."
+    }
+  }
+}

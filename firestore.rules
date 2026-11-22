@@ -1,0 +1,225 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.@%]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'aimanusman26719@gmail.com';
+    }
+
+    function isPowerAdmin() {
+      return isBootstrappedAdmin() || (
+        isEmailVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'power'
+      );
+    }
+
+    function isAdmin() {
+      return isPowerAdmin() || (
+        isEmailVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Entity Validation Blueprints
+    function isValidTestRoom(data) {
+      return data.keys().hasAll(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'createdAt']) &&
+        data.testId is string && data.testId.size() >= 2 && data.testId.size() <= 64 &&
+        data.testPassword is string && data.testPassword.size() >= 1 && data.testPassword.size() <= 128 &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
+        data.questionsPerStudent is number && data.questionsPerStudent >= 1 && data.questionsPerStudent <= 200 &&
+        data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 300 &&
+        data.passingPercentage is number && data.passingPercentage >= 1 && data.passingPercentage <= 100 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.createdAt is number &&
+        (!('ownerKey' in data) || (data.ownerKey is string && data.ownerKey.size() <= 160)) &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120));
+    }
+
+    function isValidQuestion(data) {
+      return data.keys().hasAll(['topic', 'question', 'options', 'correctIndex', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['topic', 'question', 'options', 'correctIndex', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'createdAt']) &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
+        data.question is string && data.question.size() >= 3 && data.question.size() <= 1000 &&
+        data.options is list && data.options.size() == 4 &&
+        data.options[0] is string && data.options[0].size() <= 400 &&
+        data.options[1] is string && data.options[1].size() <= 400 &&
+        data.options[2] is string && data.options[2].size() <= 400 &&
+        data.options[3] is string && data.options[3].size() <= 400 &&
+        data.correctIndex is number && data.correctIndex >= 0 && data.correctIndex <= 3 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.createdAt is number &&
+        (!('ownerKey' in data) || (data.ownerKey is string && data.ownerKey.size() <= 160)) &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120));
+    }
+
+    function isValidExamResult(data) {
+      return data.keys().hasAll(['studentUid', 'studentName', 'studentRollNo', 'studentEmail', 'testId', 'topic', 'correctAnswers', 'totalQuestions', 'percentage', 'passed', 'timeTakenSeconds', 'submittedAt']) &&
+        data.keys().hasOnly(['studentUid', 'studentName', 'studentRollNo', 'studentEmail', 'testId', 'topic', 'ownerKey', 'ownerEmail', 'ownerName', 'correctAnswers', 'totalQuestions', 'percentage', 'passingPercentage', 'passed', 'timeTakenSeconds', 'tabWarnings', 'autoSubmittedReason', 'answerBreakdown', 'startedAt', 'submittedAt']) &&
+        data.studentUid is string && data.studentUid == request.auth.uid &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+        data.studentRollNo is string && data.studentRollNo.size() >= 1 && data.studentRollNo.size() <= 64 &&
+        data.studentEmail is string && data.studentEmail.size() >= 3 && data.studentEmail.size() <= 160 &&
+        data.testId is string && data.testId.size() >= 1 && data.testId.size() <= 64 &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
+        data.correctAnswers is number && data.correctAnswers >= 0 && data.correctAnswers <= 200 &&
+        data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 200 &&
+        data.percentage is number && data.percentage >= 0 && data.percentage <= 100 &&
+        data.passed is bool &&
+        data.timeTakenSeconds is number && data.timeTakenSeconds >= 0 &&
+        data.submittedAt is number &&
+        (!('passingPercentage' in data) || (data.passingPercentage is number && data.passingPercentage >= 1 && data.passingPercentage <= 100)) &&
+        (!('tabWarnings' in data) || (data.tabWarnings is number && data.tabWarnings >= 0 && data.tabWarnings <= 10)) &&
+        (!('autoSubmittedReason' in data) || (data.autoSubmittedReason is string && data.autoSubmittedReason.size() <= 200)) &&
+        (!('answerBreakdown' in data) || (data.answerBreakdown is list && data.answerBreakdown.size() <= 100)) &&
+        (!('startedAt' in data) || data.startedAt is number) &&
+        (!('ownerKey' in data) || (data.ownerKey is string && data.ownerKey.size() <= 160)) &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120));
+    }
+
+    function isValidStudentProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'rollNo', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'rollNo', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.rollNo is string && data.rollNo.size() >= 1 && data.rollNo.size() <= 64 &&
+        data.updatedAt is number;
+    }
+
+    function isValidPowerAdminConfig(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'passwordHash', 'recoveryKeyHash', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'passwordHash', 'recoveryKeyHash', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.passwordHash is string && data.passwordHash.size() >= 8 && data.passwordHash.size() <= 128 &&
+        data.recoveryKeyHash is string && data.recoveryKeyHash.size() >= 8 && data.recoveryKeyHash.size() <= 128 &&
+        data.createdAt is number &&
+        (!('updatedAt' in data) || data.updatedAt is number);
+    }
+
+    function isValidFacultyAdmin(data) {
+      return data.keys().hasAll(['name', 'identifier', 'passwordHash', 'status', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'identifier', 'passwordHash', 'department', 'status', 'createdByUid', 'createdAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 120 &&
+        data.passwordHash is string && data.passwordHash.size() >= 8 && data.passwordHash.size() <= 128 &&
+        data.status in ['active', 'suspended'] &&
+        data.createdByUid is string && data.createdByUid == request.auth.uid &&
+        data.createdAt is number &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 120));
+    }
+
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['role', 'name', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'name', 'createdAt']) &&
+        data.role in ['power', 'faculty'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.createdAt is number &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160));
+    }
+
+    // Collection: testRooms
+    match /testRooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.testId is string);
+      allow create: if isAdmin() && isValidId(roomId) && isValidTestRoom(incoming()) && incoming().ownerUid == request.auth.uid;
+      allow update: if isAdmin() && isValidId(roomId) && isValidTestRoom(incoming()) &&
+        (isPowerAdmin() || existing().ownerUid == request.auth.uid) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(roomId) && (isPowerAdmin() || existing().ownerUid == request.auth.uid);
+    }
+
+    // Collection: questions
+    match /questions/{questionId} {
+      allow get: if isSignedIn() && isValidId(questionId);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.topic is string);
+      allow create: if isAdmin() && isValidId(questionId) && isValidQuestion(incoming()) && incoming().ownerUid == request.auth.uid;
+      allow update: if isAdmin() && isValidId(questionId) && isValidQuestion(incoming()) &&
+        (isPowerAdmin() || existing().ownerUid == request.auth.uid) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(questionId) && (isPowerAdmin() || existing().ownerUid == request.auth.uid);
+    }
+
+    // Collection: results
+    match /results/{resultId} {
+      allow get: if isSignedIn() && isValidId(resultId) && (isAdmin() || existing().studentUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.studentUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(resultId) && isValidExamResult(incoming());
+      allow update: if false;
+      allow delete: if isPowerAdmin() && isValidId(resultId);
+    }
+
+    // Collection: student_profiles (PII isolated to owner or admins)
+    match /student_profiles/{profileId} {
+      allow get: if isSignedIn() && isValidId(profileId) && (profileId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(profileId) && profileId == request.auth.uid && isValidStudentProfile(incoming());
+      allow update: if isSignedIn() && isValidId(profileId) && profileId == request.auth.uid && isValidStudentProfile(incoming()) &&
+        incoming().uid == existing().uid;
+      allow delete: if isPowerAdmin() && isValidId(profileId);
+    }
+
+    // Collection: nims_config
+    match /nims_config/{configId} {
+      allow get: if isPowerAdmin() && isValidId(configId);
+      allow list: if isPowerAdmin();
+      allow create: if isPowerAdmin() && isValidId(configId) && isValidPowerAdminConfig(incoming()) && incoming().uid == request.auth.uid;
+      allow update: if isPowerAdmin() && isValidId(configId) && isValidPowerAdminConfig(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // Collection: faculty_admins
+    match /faculty_admins/{facultyId} {
+      allow get: if isPowerAdmin() && isValidId(facultyId);
+      allow list: if isPowerAdmin();
+      allow create: if isPowerAdmin() && isValidId(facultyId) && isValidFacultyAdmin(incoming());
+      allow update: if isPowerAdmin() && isValidId(facultyId) && isValidFacultyAdmin(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'passwordHash', 'department', 'name', 'identifier']) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdByUid == existing().createdByUid;
+      allow delete: if isPowerAdmin() && isValidId(facultyId);
+    }
+
+    // Collection: admins
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (uid == request.auth.uid || isPowerAdmin());
+      allow list: if isPowerAdmin();
+      allow create, update: if isPowerAdmin() && isValidId(uid) && isValidAdminRole(incoming());
+      allow delete: if isPowerAdmin() && isValidId(uid);
+    }
+  }
+}
