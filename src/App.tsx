@@ -32,7 +32,7 @@ import {
   auth,
   db,
   googleProvider,
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  isBootstrappedAdminEmail,
   OperationType,
   handleFirestoreError
 } from './firebase';
@@ -205,7 +205,7 @@ export default function App() {
       if (currentUser) {
         const emailLower = (currentUser.email || '').toLowerCase();
         const isBootstrapped =
-          currentUser.emailVerified && emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+          currentUser.emailVerified && isBootstrappedAdminEmail(emailLower);
 
         let adminRoleData: { role?: string; name?: string } | null = null;
         try {
@@ -1131,7 +1131,7 @@ export default function App() {
       const gUser = result.user;
       const emailLower = (gUser.email || '').toLowerCase();
 
-      if (gUser.emailVerified && emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+      if (gUser.emailVerified && isBootstrappedAdminEmail(emailLower)) {
         setLoggedInAdmin({
           role: 'power',
           name: gUser.displayName || 'Power Admin',

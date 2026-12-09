@@ -28,7 +28,10 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isEmailVerified() && request.auth.token.email == 'aimanusman26719@gmail.com';
+      return isEmailVerified() && (
+        request.auth.token.email == 'aimanusman26719@gmail.com' ||
+        request.auth.token.email == 'usman.tfc@gmail.com'
+      );
     }
 
     function isPowerAdmin() {
