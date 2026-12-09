@@ -128,6 +128,9 @@ export default function App() {
   const isTestActiveRef = useRef(false);
   const warningsRef = useRef(0);
   const isSubmittingRef = useRef(false);
+  const examStartedAtMsRef = useRef(0);
+  const lastViolationAtMsRef = useRef(0);
+  const showCheatingModalRef = useRef(false);
   const testStateRef = useRef<{
     studentEmail: string;
     studentName: string;
@@ -656,6 +659,7 @@ export default function App() {
   useEffect(() => {
     isTestActiveRef.current = viewMode === 'student' && studentStep === 'testing';
     warningsRef.current = tabWarnings;
+    showCheatingModalRef.current = showCheatingModal;
     testStateRef.current = {
       studentEmail,
       studentName,
@@ -672,6 +676,7 @@ export default function App() {
     viewMode,
     studentStep,
     tabWarnings,
+    showCheatingModal,
     studentEmail,
     studentName,
     studentRollNo,
@@ -860,8 +865,18 @@ export default function App() {
 
   // Anti-Cheating Visibility & Blur Detection
   useEffect(() => {
-    const handleViolation = () => {
-      if (!isTestActiveRef.current) return;
+    const handleViolation = (source: 'visibility' | 'blur') => {
+      if (!isTestActiveRef.current || isSubmittingRef.current) return;
+      const now = Date.now();
+      // Grace period during initial exam mount prevents browser popups/focus transitions from burning a strike
+      if (now - examStartedAtMsRef.current < 2500) return;
+      // Do not stack another strike while the warning modal is already visible
+      if (showCheatingModalRef.current) return;
+      // Deduplicate paired blur + visibilitychange events fired together on a single tab switch
+      if (now - lastViolationAtMsRef.current < 1500) return;
+      if (source === 'blur' && !document.hidden && document.hasFocus()) return;
+
+      lastViolationAtMsRef.current = now;
       const nextWarnings = warningsRef.current + 1;
       warningsRef.current = nextWarnings;
       setTabWarnings(nextWarnings);
@@ -874,10 +889,10 @@ export default function App() {
     };
 
     const onVisibilityChange = () => {
-      if (document.hidden) handleViolation();
+      if (document.hidden) handleViolation('visibility');
     };
     const onWindowBlur = () => {
-      handleViolation();
+      handleViolation('blur');
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1426,9 +1441,13 @@ export default function App() {
       setTimeRemaining(totalSec);
       setPerQuestionSeconds(avgSec);
       setQuestionTimeLeft(avgSec);
-      setTestStartTime(Date.now());
+      const startMs = Date.now();
+      examStartedAtMsRef.current = startMs;
+      lastViolationAtMsRef.current = 0;
+      setTestStartTime(startMs);
       setTabWarnings(0);
       warningsRef.current = 0;
+      setEnteredTestPassword('');
       setActiveResult(null);
       setStudentStep('testing');
     } finally {
@@ -1481,6 +1500,42 @@ export default function App() {
     setFormError('');
     syncStudentSessionProfile(studentEmail.trim().toLowerCase());
     setStudentStep(studentEmail ? 'registration' : 'login');
+  };
+
+  const handleSwitchStudentAccount = async () => {
+    if (questionTimerRef.current) clearInterval(questionTimerRef.current);
+    isTestActiveRef.current = false;
+    setShowCheatingModal(false);
+    if (user) {
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore signOut errors
+      }
+    }
+    setLoggedInAdmin(null);
+    setStudentEmail('');
+    setStudentPasswordInput('');
+    setStudentName('');
+    setStudentRollNo('');
+    setStudentClass('');
+    setEnteredTestId('');
+    setEnteredTestPassword('');
+    setActiveRoom(null);
+    setTestQuestions([]);
+    setCurrentQuestionIdx(0);
+    setSelectedOptionIdx(null);
+    setUserAnswers([]);
+    setActiveResult(null);
+    setLockedPreviousResult(null);
+    setCooldownEndsAt(null);
+    setCooldownSecondsLeft(0);
+    setIsProfileSavedForEmail(false);
+    setIsStudentSuspended(false);
+    setFormError('');
+    setResetEmailSentTo('');
+    setStudentStep('login');
+    showToast('Account cleared for new student login.', 'info');
   };
 
   // ==========================================
@@ -2997,6 +3052,19 @@ export default function App() {
                 onClick={async () => {
                   await signOut(auth);
                   setLoggedInAdmin(null);
+                  setStudentEmail('');
+                  setStudentPasswordInput('');
+                  setStudentName('');
+                  setStudentRollNo('');
+                  setStudentClass('');
+                  setEnteredTestId('');
+                  setEnteredTestPassword('');
+                  setIsProfileSavedForEmail(false);
+                  setIsStudentSuspended(false);
+                  setActiveResult(null);
+                  setLockedPreviousResult(null);
+                  setFormError('');
+                  setResetEmailSentTo('');
                   setStudentStep('login');
                   showToast('Signed out.', 'info');
                 }}
@@ -3155,6 +3223,7 @@ export default function App() {
             isJoiningRoom={isJoiningRoom}
             existingUserEmail={user?.email || ''}
             handleContinueExistingStudentSession={handleContinueExistingStudentSession}
+            handleSwitchStudentAccount={handleSwitchStudentAccount}
           />
         ) : viewMode === 'teacherLogin' || viewMode === 'teacherDashboard' ? (
           <TeacherPortal

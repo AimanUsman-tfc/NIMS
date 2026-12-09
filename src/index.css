@@ -13,4 +13,8 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  .nims-secret-mask {
+    -webkit-text-security: disc;
+  }
 }

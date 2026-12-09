@@ -15,7 +15,9 @@ import {
   Clock,
   BookOpen,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { formatTime } from '../utils/examHelpers';
 import type {
@@ -77,6 +79,7 @@ interface StudentPortalProps {
   isJoiningRoom: boolean;
   existingUserEmail: string;
   handleContinueExistingStudentSession: () => void;
+  handleSwitchStudentAccount: () => void;
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -129,9 +132,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   isCloudSynced,
   isJoiningRoom,
   existingUserEmail,
-  handleContinueExistingStudentSession
+  handleContinueExistingStudentSession,
+  handleSwitchStudentAccount
 }) => {
   const [showBreakdown, setShowBreakdown] = useState(false);
+  const [showStudentSecret, setShowStudentSecret] = useState(false);
+  const [showRoomSecret, setShowRoomSecret] = useState(false);
 
   // Sample demo rooms that can be quick-filled for instant preview
   const sampleCredentials: Record<string, string> = {
@@ -312,7 +318,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           )}
 
           {studentAuthMode === 'forgot' ? (
-            <form onSubmit={handleStudentPasswordReset} className="space-y-4">
+            <form onSubmit={handleStudentPasswordReset} autoComplete="off" className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
                   Registered Student Email
@@ -321,6 +327,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                   <input
                     type="email"
+                    name="nims_stu_reset_ref"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-form-type="other"
                     required
                     placeholder="student@nims.edu"
                     value={studentEmail}
@@ -342,7 +354,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               </button>
             </form>
           ) : (
-            <form onSubmit={handleStudentEmailAuth} className="space-y-4">
+            <form onSubmit={handleStudentEmailAuth} autoComplete="off" className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
                   {studentAuthMode === 'signin'
@@ -350,7 +362,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     : 'Student Email ID'}
                 </label>
                 <input
-                  type={studentAuthMode === 'signin' ? 'text' : 'email'}
+                  type="text"
+                  inputMode={studentAuthMode === 'signup' ? 'email' : 'text'}
+                  name="nims_stu_entry_id"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
                   required
                   placeholder={
                     studentAuthMode === 'signin'
@@ -380,14 +402,35 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     </button>
                   )}
                 </div>
-                <input
-                  type="password"
-                  required
-                  placeholder="Enter password"
-                  value={studentPasswordInput}
-                  onChange={(e) => setStudentPasswordInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    name="nims_stu_entry_key"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
+                    required
+                    placeholder="Enter password"
+                    value={studentPasswordInput}
+                    onChange={(e) => setStudentPasswordInput(e.target.value)}
+                    className={`w-full pl-3.5 pr-10 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none ${
+                      showStudentSecret ? '' : 'nims-secret-mask'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowStudentSecret((prev) => !prev)}
+                    aria-label={showStudentSecret ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-600 rounded"
+                  >
+                    {showStudentSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <button
@@ -469,10 +512,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => {
-                setIsProfileSavedForEmail(false);
-                setStudentStep('login');
-              }}
+              onClick={handleSwitchStudentAccount}
               className="text-xs font-medium text-slate-600 hover:text-slate-900 underline whitespace-nowrap"
             >
               Switch Account
@@ -505,7 +545,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </div>
           )}
 
-          <form onSubmit={handleJoinTestRoomSubmit} className="space-y-5">
+          <form onSubmit={handleJoinTestRoomSubmit} autoComplete="off" className="space-y-5">
             {isProfileSavedForEmail ? (
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -539,6 +579,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </label>
                   <input
                     type="text"
+                    name="nims_stu_fullname"
+                    autoComplete="off"
+                    data-lpignore="true"
+                    data-form-type="other"
                     required
                     placeholder="Enter your full name"
                     value={studentName}
@@ -553,6 +597,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </label>
                   <input
                     type="text"
+                    name="nims_stu_roll"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-form-type="other"
                     required
                     placeholder="e.g. BSIT-2026-042"
                     value={studentRollNo}
@@ -567,6 +616,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </label>
                   <input
                     type="text"
+                    name="nims_stu_class"
+                    autoComplete="off"
+                    data-lpignore="true"
+                    data-form-type="other"
                     placeholder="e.g. BSIT 6th"
                     value={studentClass}
                     onChange={(e) => setStudentClass(e.target.value)}
@@ -587,6 +640,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     <DoorOpen className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                     <input
                       type="text"
+                      name="nims_room_code"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-form-type="other"
                       required
                       placeholder="BSIT-DB-01"
                       value={enteredTestId}
@@ -603,13 +662,32 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <div className="relative">
                     <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                     <input
-                      type="password"
+                      type="text"
+                      name="nims_room_key"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      data-form-type="other"
                       required
                       placeholder="Enter room password"
                       value={enteredTestPassword}
                       onChange={(e) => setEnteredTestPassword(e.target.value)}
-                      className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none font-mono"
+                      className={`w-full pl-10 pr-10 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none font-mono ${
+                        showRoomSecret ? '' : 'nims-secret-mask'
+                      }`}
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowRoomSecret((prev) => !prev)}
+                      aria-label={showRoomSecret ? 'Hide exam password' : 'Show exam password'}
+                      className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-600 rounded"
+                    >
+                      {showRoomSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
               </div>

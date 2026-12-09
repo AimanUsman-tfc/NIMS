@@ -7,6 +7,7 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const ADMIN_CONSOLE_EMAIL = 'usman.tfc@gmail.com';
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'usman.tfc@gmail.com';
 export const BOOTSTRAPPED_ADMIN_EMAILS = ['usman.tfc@gmail.com'];
