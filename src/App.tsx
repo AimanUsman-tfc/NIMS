@@ -32,18 +32,21 @@ import {
   auth,
   db,
   googleProvider,
-  isBootstrappedAdminEmail,
+  ADMIN_CONSOLE_EMAIL,
+  isAdminConsoleEmail,
   OperationType,
   handleFirestoreError
 } from './firebase';
 import { COOLDOWN_MS, INITIAL_QUESTIONS, INITIAL_TEST_ROOMS } from './data/seedData';
 import { formatTime, parseAiMcqText, sha256Hex, shuffleArray } from './utils/examHelpers';
 import { StudentPortal } from './components/StudentPortal';
+import { TeacherPortal } from './components/TeacherPortal';
 import { AdminPortal } from './components/AdminPortal';
 import type {
   AdminTab,
   ExamResult,
   FacultyAdmin,
+  FacultyInvite,
   LoggedInAdmin,
   PowerAdminConfig,
   Question,
@@ -51,6 +54,7 @@ import type {
   StudentAuthMode,
   StudentProfile,
   StudentStep,
+  TeacherTab,
   TestRoom,
   ToastMessage,
   ToastType,
@@ -73,6 +77,7 @@ export default function App() {
   // Role-Based Admin Config State
   const [powerAdminConfig, setPowerAdminConfig] = useState<PowerAdminConfig | null>(null);
   const [facultyAdmins, setFacultyAdmins] = useState<FacultyAdmin[]>([]);
+  const [firebaseTeacherInvite, setFirebaseTeacherInvite] = useState<FacultyInvite | null>(null);
   const [isAdminConfigLoaded, setIsAdminConfigLoaded] = useState(true);
 
   // Navigation & Toast State
@@ -157,10 +162,17 @@ export default function App() {
   const [resetPowerNewPassInput, setResetPowerNewPassInput] = useState('');
   const [resetPowerNewKeyInput, setResetPowerNewKeyInput] = useState('');
   const [adminTab, setAdminTab] = useState<AdminTab>('results');
+  const [teacherTab, setTeacherTab] = useState<TeacherTab>('results');
   const [selectedSubmissionModal, setSelectedSubmissionModal] = useState<ExamResult | null>(null);
+
+  // Teacher Portal Login State
+  const [teacherIdentifierInput, setTeacherIdentifierInput] = useState('');
+  const [teacherPassInput, setTeacherPassInput] = useState('');
+  const [teacherLoginError, setTeacherLoginError] = useState('');
 
   // Power Admin: Manage Faculty Admins
   const [newSubName, setNewSubName] = useState('');
+  const [newSubEmail, setNewSubEmail] = useState('');
   const [newSubPass, setNewSubPass] = useState('');
   const [newSubDept, setNewSubDept] = useState('');
   const [resetSubId, setResetSubId] = useState<string | null>(null);
@@ -196,6 +208,15 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 4000);
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const sharedTestId = params.get('testId');
+    if (sharedTestId) {
+      setEnteredTestId(sharedTestId.trim().toUpperCase());
+    }
+  }, []);
+
   // ==========================================
   // 1. FIREBASE AUTHENTICATION OBSERVER
   // ==========================================
@@ -203,9 +224,9 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser) {
-        const emailLower = (currentUser.email || '').toLowerCase();
+        const emailLower = (currentUser.email || '').trim().toLowerCase();
         const isBootstrapped =
-          currentUser.emailVerified && isBootstrappedAdminEmail(emailLower);
+          currentUser.emailVerified && isAdminConsoleEmail(emailLower);
 
         let adminRoleData: { role?: string; name?: string } | null = null;
         try {
@@ -217,8 +238,26 @@ export default function App() {
           // Non-admin user
         }
 
-        const isPower = isBootstrapped || adminRoleData?.role === 'power';
-        const isAdmin = isPower || Boolean(adminRoleData);
+        let inviteData: FacultyInvite | null = null;
+        if (currentUser.emailVerified && emailLower) {
+          try {
+            const inviteSnap = await getDoc(doc(db, 'faculty_invites', emailLower));
+            if (inviteSnap.exists()) {
+              const raw = inviteSnap.data() as FacultyInvite;
+              if (raw.status === 'active') {
+                inviteData = raw;
+              }
+            }
+          } catch {
+            // Not registered as teacher yet
+          }
+        }
+        setFirebaseTeacherInvite(inviteData);
+
+        const isPower =
+          isBootstrapped ||
+          (adminRoleData?.role === 'power' && isAdminConsoleEmail(emailLower));
+        const isAdmin = isPower || Boolean(adminRoleData) || Boolean(inviteData);
         setIsPowerFirebaseAdmin(isPower);
         setIsFirebaseAdmin(isAdmin);
 
@@ -228,6 +267,7 @@ export default function App() {
       } else {
         setIsFirebaseAdmin(false);
         setIsPowerFirebaseAdmin(false);
+        setFirebaseTeacherInvite(null);
       }
       setAuthReady(true);
     });
@@ -387,13 +427,28 @@ export default function App() {
   const getFacultyKey = (faculty: FacultyAdmin) =>
     (faculty.identifier || faculty.name || '').trim().toLowerCase();
 
+  const doesAdminOwnItem = useCallback(
+    (
+      item: { ownerKey?: string; ownerEmail?: string; ownerName?: string },
+      admin: LoggedInAdmin
+    ) => {
+      const adminKeys = new Set(
+        [admin.identifier, admin.email, admin.name]
+          .filter(Boolean)
+          .map((val) => val!.trim().toLowerCase())
+      );
+      const itemKeys = [item.ownerKey, item.ownerEmail, item.ownerName]
+        .filter(Boolean)
+        .map((val) => val!.trim().toLowerCase());
+      return itemKeys.some((k) => adminKeys.has(k));
+    },
+    []
+  );
+
   const scopedQuestions = useMemo(() => {
     if (!loggedInAdmin || loggedInAdmin.role === 'power') return questions;
-    const myKey = (loggedInAdmin.identifier || loggedInAdmin.name || '').toLowerCase();
-    return questions.filter(
-      (q) => (q.ownerKey || q.ownerEmail || q.ownerName || '').trim().toLowerCase() === myKey
-    );
-  }, [questions, loggedInAdmin]);
+    return questions.filter((q) => doesAdminOwnItem(q, loggedInAdmin));
+  }, [questions, loggedInAdmin, doesAdminOwnItem]);
 
   const scopedTopics = useMemo(() => {
     const topicSet = new Set(scopedQuestions.map((q) => q.topic).filter(Boolean));
@@ -402,27 +457,20 @@ export default function App() {
 
   const scopedTestRooms = useMemo(() => {
     if (!loggedInAdmin || loggedInAdmin.role === 'power') return testRooms;
-    const myKey = (loggedInAdmin.identifier || loggedInAdmin.name || '').toLowerCase();
-    return testRooms.filter(
-      (r) => (r.ownerKey || r.ownerEmail || r.ownerName || '').trim().toLowerCase() === myKey
-    );
-  }, [testRooms, loggedInAdmin]);
+    return testRooms.filter((r) => doesAdminOwnItem(r, loggedInAdmin));
+  }, [testRooms, loggedInAdmin, doesAdminOwnItem]);
 
   const scopedSubmissions = useMemo(() => {
     if (!loggedInAdmin || loggedInAdmin.role === 'power') return submissions;
-    const myKey = (loggedInAdmin.identifier || loggedInAdmin.name || '').toLowerCase();
     const myRoomIds = new Set(
       testRooms
-        .filter(
-          (r) => (r.ownerKey || r.ownerEmail || r.ownerName || '').trim().toLowerCase() === myKey
-        )
+        .filter((r) => doesAdminOwnItem(r, loggedInAdmin))
         .map((r) => (r.testId || '').toUpperCase())
     );
     return submissions.filter((sub) => {
-      const subOwner = (sub.ownerKey || sub.ownerEmail || sub.ownerName || '').trim().toLowerCase();
-      return subOwner === myKey || myRoomIds.has((sub.testId || '').toUpperCase());
+      return doesAdminOwnItem(sub, loggedInAdmin) || myRoomIds.has((sub.testId || '').toUpperCase());
     });
-  }, [submissions, testRooms, loggedInAdmin]);
+  }, [submissions, testRooms, loggedInAdmin, doesAdminOwnItem]);
 
   useEffect(() => {
     if (scopedTopics.length > 0 && !scopedTopics.includes(newRoomTopic)) {
@@ -1122,46 +1170,267 @@ export default function App() {
   };
 
   // ==========================================
-  // 5. ADMIN PORTAL AUTH & MANAGEMENT HANDLERS
+  // 5. TEACHER & ADMIN PORTAL AUTH HANDLERS
   // ==========================================
+  const registerOrLoginGoogleTeacher = async (gUser: User) => {
+    const emailLower = (gUser.email || '').trim().toLowerCase();
+    if (!gUser.emailVerified || !emailLower) {
+      setTeacherLoginError(
+        'A verified Gmail / Google account is required to sign into the Teacher Portal.'
+      );
+      return;
+    }
+
+    // 1. Check existing faculty_invites entry (either pre-created by Admin or self-registered)
+    let existingInvite: FacultyInvite | null = null;
+    try {
+      const inviteSnap = await getDoc(doc(db, 'faculty_invites', emailLower));
+      if (inviteSnap.exists()) {
+        existingInvite = inviteSnap.data() as FacultyInvite;
+      }
+    } catch {
+      // Proceed to check / self-register
+    }
+
+    if (existingInvite) {
+      if (existingInvite.status === 'suspended') {
+        setTeacherLoginError(
+          `Your Teacher account has been suspended by Admin (${ADMIN_CONSOLE_EMAIL}).`
+        );
+        return;
+      }
+
+      if (!isAdminConsoleEmail(emailLower)) {
+        try {
+          const adminRoleSnap = await getDoc(doc(db, 'admins', gUser.uid));
+          if (!adminRoleSnap.exists()) {
+            await setDoc(doc(db, 'admins', gUser.uid), {
+              email: emailLower,
+              role: 'faculty',
+              name: (existingInvite.name || gUser.displayName || emailLower.split('@')[0]).slice(
+                0,
+                120
+              ),
+              createdAt: Date.now()
+            });
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `admins/${gUser.uid}`);
+        }
+      }
+
+      setFirebaseTeacherInvite(existingInvite);
+      setIsFirebaseAdmin(true);
+      setLoggedInAdmin({
+        role: 'faculty',
+        id: existingInvite.facultyId,
+        name: existingInvite.name || gUser.displayName || 'Teacher',
+        email: emailLower,
+        identifier: existingInvite.identifier || emailLower,
+        department: existingInvite.department || ''
+      });
+      setTeacherTab('results');
+      setViewMode('teacherDashboard');
+      showToast(`Welcome, ${existingInvite.name || 'Teacher'}.`, 'success');
+      return;
+    }
+
+    // 2. If Admin Console owner tests Teacher Portal, enter Teacher Dashboard without downgrading admins/{uid}
+    if (isAdminConsoleEmail(emailLower)) {
+      setIsFirebaseAdmin(true);
+      setLoggedInAdmin({
+        role: 'faculty',
+        id: gUser.uid,
+        name: gUser.displayName || 'Admin Instructor',
+        email: emailLower,
+        identifier: emailLower,
+        department: 'Administration'
+      });
+      setTeacherTab('results');
+      setViewMode('teacherDashboard');
+      showToast(`Signed into Teacher Workspace (${emailLower}).`, 'success');
+      return;
+    }
+
+    // 3. Auto-register any new Gmail teacher so their entry appears automatically in Admin Console (usman.tfc@gmail.com)
+    const nowTs = Date.now();
+    const teacherName = (
+      gUser.displayName ||
+      emailLower.split('@')[0] ||
+      'Teacher'
+    )
+      .trim()
+      .slice(0, 120);
+    const identifier = emailLower.slice(0, 120);
+    const passwordHash = await sha256Hex(`google-oauth:${gUser.uid}`);
+
+    const facultyDoc: Omit<FacultyAdmin, 'id'> = {
+      name: teacherName,
+      identifier,
+      email: emailLower,
+      passwordHash,
+      department: 'Self-Registered Gmail Faculty',
+      status: 'active',
+      createdByUid: gUser.uid,
+      createdAt: nowTs
+    };
+
+    const invitePayload: FacultyInvite = {
+      facultyId: gUser.uid,
+      email: emailLower,
+      name: teacherName,
+      identifier,
+      department: 'Self-Registered Gmail Faculty',
+      status: 'active',
+      createdByUid: gUser.uid,
+      createdAt: nowTs
+    };
+
+    try {
+      const existingFacultyDoc = await getDoc(doc(db, 'faculty_admins', gUser.uid));
+      if (!existingFacultyDoc.exists()) {
+        await setDoc(doc(db, 'faculty_admins', gUser.uid), facultyDoc);
+      }
+
+      await setDoc(doc(db, 'faculty_invites', emailLower), invitePayload);
+
+      const existingAdminRole = await getDoc(doc(db, 'admins', gUser.uid));
+      if (!existingAdminRole.exists()) {
+        await setDoc(doc(db, 'admins', gUser.uid), {
+          email: emailLower,
+          role: 'faculty',
+          name: teacherName,
+          createdAt: nowTs
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `faculty_invites/${emailLower}`);
+    }
+
+    setFirebaseTeacherInvite(invitePayload);
+    setIsFirebaseAdmin(true);
+    setLoggedInAdmin({
+      role: 'faculty',
+      id: gUser.uid,
+      name: teacherName,
+      email: emailLower,
+      identifier,
+      department: 'Self-Registered Gmail Faculty'
+    });
+    setTeacherTab('results');
+    setViewMode('teacherDashboard');
+    showToast(
+      `Welcome, ${teacherName}! Your teacher account is registered in Admin Console (${ADMIN_CONSOLE_EMAIL}).`,
+      'success'
+    );
+  };
+
+  const handleGoogleTeacherSignIn = async () => {
+    setTeacherLoginError('');
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      await registerOrLoginGoogleTeacher(result.user);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setTeacherLoginError(
+          `Google Sign-In is not authorized for "${host}" yet. Add "${host}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setTeacherLoginError('Google Sign-In popup was closed before completing login.');
+      } else {
+        setTeacherLoginError(err instanceof Error ? err.message : 'Google Teacher sign-in failed.');
+      }
+    }
+  };
+
+  const handleContinueExistingTeacherSession = async () => {
+    if (!user) return;
+    setTeacherLoginError('');
+    try {
+      await registerOrLoginGoogleTeacher(user);
+    } catch (err: unknown) {
+      setTeacherLoginError(
+        err instanceof Error ? err.message : 'Failed to connect Teacher Workspace.'
+      );
+    }
+  };
+
+  const handleTeacherCredentialLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTeacherLoginError('');
+    const cleanInput = teacherIdentifierInput.trim().toLowerCase();
+    const cleanPass = teacherPassInput.trim();
+
+    if (!cleanInput || !cleanPass) {
+      setTeacherLoginError('Please enter your Teacher Name and Password.');
+      return;
+    }
+
+    const passHash = await sha256Hex(cleanPass);
+    const matchedFaculty = facultyAdmins.find(
+      (f) =>
+        (f.name.trim().toLowerCase() === cleanInput ||
+          (f.email || '').trim().toLowerCase() === cleanInput) &&
+        f.passwordHash === passHash
+    );
+
+    if (matchedFaculty) {
+      if (matchedFaculty.status === 'suspended') {
+        setTeacherLoginError(
+          `Your Teacher account has been suspended by Admin (${ADMIN_CONSOLE_EMAIL}).`
+        );
+        return;
+      }
+      setLoggedInAdmin({
+        role: 'faculty',
+        id: matchedFaculty.id,
+        name: matchedFaculty.name,
+        email: matchedFaculty.email || '',
+        identifier: matchedFaculty.identifier || matchedFaculty.name.trim().toLowerCase(),
+        department: matchedFaculty.department || ''
+      });
+      setTeacherIdentifierInput('');
+      setTeacherPassInput('');
+      setTeacherTab('results');
+      setViewMode('teacherDashboard');
+      showToast(`Welcome, ${matchedFaculty.name}.`, 'success');
+      return;
+    }
+
+    setTeacherLoginError(
+      user
+        ? 'Invalid Teacher Name or Password. Click "Sign In with Gmail / Google" above to auto-register and access your workspace.'
+        : 'For cross-browser & multi-PC access, click "Sign In with Gmail / Google" above.'
+    );
+  };
+
   const handleGoogleAdminSignIn = async () => {
     setAdminLoginError('');
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const gUser = result.user;
-      const emailLower = (gUser.email || '').toLowerCase();
+      const emailLower = (gUser.email || '').trim().toLowerCase();
 
-      if (gUser.emailVerified && isBootstrappedAdminEmail(emailLower)) {
-        setLoggedInAdmin({
-          role: 'power',
-          name: gUser.displayName || 'Power Admin',
-          email: emailLower,
-          identifier: emailLower
-        });
-        setAdminTab('results');
-        setViewMode('adminDashboard');
-        showToast('Signed in as Power Admin via Google.', 'success');
+      if (!gUser.emailVerified || !isAdminConsoleEmail(emailLower)) {
+        setAdminLoginError(
+          `Access denied for ${emailLower || 'this account'}. Admin Console is restricted exclusively to ${ADMIN_CONSOLE_EMAIL}. Use Teacher Portal for teacher accounts.`
+        );
         return;
       }
 
-      const adminDoc = await getDoc(doc(db, 'admins', gUser.uid));
-      if (adminDoc.exists()) {
-        const data = adminDoc.data() as { role: 'power' | 'faculty'; name: string };
-        setLoggedInAdmin({
-          role: data.role,
-          name: data.name || gUser.displayName || 'Admin',
-          email: emailLower,
-          identifier: emailLower
-        });
-        setAdminTab('results');
-        setViewMode('adminDashboard');
-        showToast(`Signed in as ${data.name}.`, 'success');
-        return;
-      }
-
-      setAdminLoginError(
-        `Signed in as ${emailLower}, which is not registered as an Admin account.`
-      );
+      setIsPowerFirebaseAdmin(true);
+      setIsFirebaseAdmin(true);
+      setLoggedInAdmin({
+        role: 'power',
+        name: gUser.displayName || 'Power Admin',
+        email: emailLower,
+        identifier: emailLower
+      });
+      setAdminTab('results');
+      setViewMode('adminDashboard');
+      showToast(`Signed in to Admin Console (${ADMIN_CONSOLE_EMAIL}).`, 'success');
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/unauthorized-domain') {
@@ -1178,18 +1447,23 @@ export default function App() {
   };
 
   const handleContinueExistingAdminSession = () => {
-    if (!user || !isFirebaseAdmin) return;
+    if (!user || !isAdminConsoleEmail(user.email)) {
+      setAdminLoginError(
+        `Admin Console is restricted exclusively to ${ADMIN_CONSOLE_EMAIL}.`
+      );
+      return;
+    }
     setAdminLoginError('');
-    const emailLower = (user.email || '').toLowerCase();
+    const emailLower = (user.email || '').trim().toLowerCase();
     setLoggedInAdmin({
-      role: isPowerFirebaseAdmin ? 'power' : 'faculty',
-      name: user.displayName || (isPowerFirebaseAdmin ? 'Power Admin' : 'Admin'),
+      role: 'power',
+      name: user.displayName || 'Power Admin',
       email: emailLower,
       identifier: emailLower
     });
     setAdminTab('results');
     setViewMode('adminDashboard');
-    showToast('Connected to Cloud Admin Console.', 'success');
+    showToast(`Connected to Admin Console (${ADMIN_CONSOLE_EMAIL}).`, 'success');
   };
 
   const handleInitializePowerAdmin = async (e: React.FormEvent) => {
@@ -1208,6 +1482,13 @@ export default function App() {
     ) {
       setAdminLoginError(
         'Enter Full Name, valid Email, Master Password (min 6 chars), and Recovery Key (min 4 chars).'
+      );
+      return;
+    }
+
+    if (!isAdminConsoleEmail(cleanEmail)) {
+      setAdminLoginError(
+        `Power Admin can only be initialized for ${ADMIN_CONSOLE_EMAIL}.`
       );
       return;
     }
@@ -1266,8 +1547,13 @@ export default function App() {
     const cleanNewPass = resetPowerNewPassInput.trim();
     const cleanNewKey = resetPowerNewKeyInput.trim();
 
-    if (cleanEmail !== powerAdminConfig.email.toLowerCase()) {
-      setAdminLoginError('Registered Power Admin Email does not match.');
+    if (
+      !isAdminConsoleEmail(cleanEmail) ||
+      cleanEmail !== powerAdminConfig.email.toLowerCase()
+    ) {
+      setAdminLoginError(
+        `Registered Power Admin Email must be ${ADMIN_CONSOLE_EMAIL}.`
+      );
       return;
     }
     if (cleanNewPass.length < 6) {
@@ -1327,10 +1613,29 @@ export default function App() {
       return;
     }
 
+    if (!isAdminConsoleEmail(cleanInput)) {
+      const matchedFaculty = facultyAdmins.find(
+        (f) =>
+          f.name.trim().toLowerCase() === cleanInput ||
+          (f.email || '').trim().toLowerCase() === cleanInput
+      );
+      if (matchedFaculty) {
+        setAdminLoginError(
+          'Teacher accounts sign in through the Teacher Portal. Please switch to the Teacher Portal.'
+        );
+      } else {
+        setAdminLoginError(
+          `Admin Console login is restricted exclusively to ${ADMIN_CONSOLE_EMAIL}.`
+        );
+      }
+      return;
+    }
+
     const passHash = await sha256Hex(cleanPass);
 
     if (
       powerAdminConfig &&
+      isAdminConsoleEmail(powerAdminConfig.email) &&
       cleanInput === powerAdminConfig.email.toLowerCase() &&
       passHash === powerAdminConfig.passwordHash
     ) {
@@ -1348,31 +1653,7 @@ export default function App() {
       return;
     }
 
-    const matchedFaculty = facultyAdmins.find(
-      (f) => f.name.trim().toLowerCase() === cleanInput && f.passwordHash === passHash
-    );
-
-    if (matchedFaculty) {
-      if (matchedFaculty.status === 'suspended') {
-        setAdminLoginError('Your Teacher account has been suspended by the Power Admin.');
-        return;
-      }
-      setLoggedInAdmin({
-        role: 'faculty',
-        id: matchedFaculty.id,
-        name: matchedFaculty.name,
-        identifier: matchedFaculty.name.trim().toLowerCase(),
-        department: matchedFaculty.department || ''
-      });
-      setAdminIdentifierInput('');
-      setAdminPassInput('');
-      setAdminTab('results');
-      setViewMode('adminDashboard');
-      showToast(`Welcome, ${matchedFaculty.name}.`, 'success');
-      return;
-    }
-
-    setAdminLoginError('Invalid Teacher Name / Admin Email or Password.');
+    setAdminLoginError(`Invalid password for ${ADMIN_CONSOLE_EMAIL}, or sign in with Google.`);
   };
 
   const handleCreateFacultyAdmin = async (e: React.FormEvent) => {
@@ -1380,11 +1661,17 @@ export default function App() {
     if (loggedInAdmin?.role !== 'power') return;
 
     const cleanName = newSubName.trim();
+    const cleanEmail = newSubEmail.trim().toLowerCase();
     const cleanPass = newSubPass.trim();
     const cleanDept = newSubDept.trim();
 
     if (!cleanName || cleanPass.length < 4) {
       showToast('Enter Teacher Name and Password (minimum 4 characters).', 'error');
+      return;
+    }
+
+    if (cleanEmail && !cleanEmail.includes('@')) {
+      showToast('Please enter a valid Teacher Google Email or leave it blank.', 'error');
       return;
     }
 
@@ -1401,30 +1688,59 @@ export default function App() {
       return;
     }
 
+    if (
+      cleanEmail &&
+      facultyAdmins.some((f) => (f.email || '').trim().toLowerCase() === cleanEmail)
+    ) {
+      showToast('A Teacher with this Email already exists.', 'error');
+      return;
+    }
+
+    const nowTs = Date.now();
     const newDoc: Omit<FacultyAdmin, 'id'> = {
       name: cleanName,
       identifier: cleanName.toLowerCase(),
+      ...(cleanEmail ? { email: cleanEmail } : {}),
       passwordHash: await sha256Hex(cleanPass),
       department: cleanDept || 'BSIT Department',
       status: 'active',
       createdByUid: user?.uid || 'local-power-admin',
-      createdAt: Date.now()
+      createdAt: nowTs
     };
 
     if (user && isPowerFirebaseAdmin) {
       try {
-        await addDoc(collection(db, 'faculty_admins'), newDoc);
+        const docRef = await addDoc(collection(db, 'faculty_admins'), newDoc);
+        if (cleanEmail) {
+          const invitePayload: FacultyInvite = {
+            facultyId: docRef.id,
+            email: cleanEmail,
+            name: cleanName,
+            identifier: cleanName.toLowerCase(),
+            department: cleanDept || 'BSIT Department',
+            status: 'active',
+            createdByUid: user.uid,
+            createdAt: nowTs
+          };
+          await setDoc(doc(db, 'faculty_invites', cleanEmail), invitePayload);
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, 'faculty_admins');
       }
     } else {
-      setFacultyAdmins((prev) => [{ id: `fac-${Date.now()}`, ...newDoc }, ...prev]);
+      setFacultyAdmins((prev) => [{ id: `fac-${nowTs}`, ...newDoc }, ...prev]);
     }
 
     setNewSubName('');
+    setNewSubEmail('');
     setNewSubPass('');
     setNewSubDept('');
-    showToast(`Teacher account created for "${cleanName}".`, 'success');
+    showToast(
+      cleanEmail
+        ? `Teacher account created for "${cleanName}" (${cleanEmail}).`
+        : `Teacher account created for "${cleanName}".`,
+      'success'
+    );
   };
 
   const handleToggleFacultyStatus = async (faculty: FacultyAdmin) => {
@@ -1437,6 +1753,19 @@ export default function App() {
           ...faculty,
           status: nextStatus
         });
+        if (faculty.email) {
+          const emailLower = faculty.email.trim().toLowerCase();
+          await setDoc(doc(db, 'faculty_invites', emailLower), {
+            facultyId: faculty.id,
+            email: emailLower,
+            name: faculty.name,
+            identifier: faculty.identifier,
+            department: faculty.department || 'BSIT Department',
+            status: nextStatus,
+            createdByUid: faculty.createdByUid || user.uid,
+            createdAt: faculty.createdAt
+          });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `faculty_admins/${faculty.id}`);
       }
@@ -1478,9 +1807,13 @@ export default function App() {
 
   const handleDeleteFacultyAdmin = async (facultyId: string) => {
     if (loggedInAdmin?.role !== 'power') return;
+    const targetFaculty = facultyAdmins.find((f) => f.id === facultyId);
     if (user && isPowerFirebaseAdmin) {
       try {
         await deleteDoc(doc(db, 'faculty_admins', facultyId));
+        if (targetFaculty?.email) {
+          await deleteDoc(doc(db, 'faculty_invites', targetFaculty.email.trim().toLowerCase()));
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `faculty_admins/${facultyId}`);
       }
@@ -1533,15 +1866,9 @@ export default function App() {
   // 6. TEST ROOMS, QUESTION BANK & CSV EXPORT
   // ==========================================
   const handleDeleteQuestion = async (qId: string) => {
-    if (loggedInAdmin?.role !== 'power') {
+    if (loggedInAdmin && loggedInAdmin.role !== 'power') {
       const targetQ = questions.find((q) => q.id === qId);
-      const targetOwner = (
-        targetQ?.ownerKey ||
-        targetQ?.ownerEmail ||
-        targetQ?.ownerName ||
-        ''
-      ).toLowerCase();
-      if (targetOwner !== loggedInAdmin?.identifier?.toLowerCase()) {
+      if (targetQ && !doesAdminOwnItem(targetQ, loggedInAdmin)) {
         showToast('You can only delete your own questions.', 'error');
         return;
       }
@@ -1602,22 +1929,16 @@ export default function App() {
       setNewRoomId('');
       setNewRoomPass('');
       showToast(
-        `Test Room "${cleanId}" created in LOCAL MODE only (not visible on other PCs). Sign in with Google Admin to sync to cloud.`,
+        `Test Room "${cleanId}" created in LOCAL MODE only (not visible on other PCs). Sign in with Google to sync to cloud.`,
         'warning'
       );
     }
   };
 
   const handleDeleteTestRoom = async (roomId: string) => {
-    if (loggedInAdmin?.role !== 'power') {
+    if (loggedInAdmin && loggedInAdmin.role !== 'power') {
       const targetRoom = testRooms.find((r) => r.id === roomId);
-      const targetOwner = (
-        targetRoom?.ownerKey ||
-        targetRoom?.ownerEmail ||
-        targetRoom?.ownerName ||
-        ''
-      ).toLowerCase();
-      if (targetOwner !== loggedInAdmin?.identifier?.toLowerCase()) {
+      if (targetRoom && !doesAdminOwnItem(targetRoom, loggedInAdmin)) {
         showToast('You can only delete your own Test Rooms.', 'error');
         return;
       }
@@ -1633,6 +1954,40 @@ export default function App() {
       setTestRooms((prev) => prev.filter((r) => r.id !== roomId));
     }
     showToast('Test Room deleted.', 'info');
+  };
+
+  const handleShareTestRoom = async (room: TestRoom) => {
+    const portalUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/?testId=${encodeURIComponent(room.testId)}`
+        : '';
+    const shareText = [
+      `NIMS Exam Invitation`,
+      `Subject: ${room.topic}`,
+      `Test ID: ${room.testId}`,
+      `Password: ${room.testPassword}`,
+      `Questions: ${room.questionsPerStudent} | Duration: ${room.durationMinutes} min | Passing: ${room.passingPercentage}%`,
+      portalUrl ? `Portal Link: ${portalUrl}` : ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareText);
+        showToast(
+          `Copied Test "${room.testId}" (Password: ${room.testPassword}) to share with students!`,
+          'success'
+        );
+        return;
+      }
+    } catch {
+      // Clipboard blocked in iframe fallback
+    }
+    showToast(
+      `Share with students — Test ID: ${room.testId} | Password: ${room.testPassword}`,
+      'info'
+    );
   };
 
   const handleImportAiQuestions = async (e: React.FormEvent) => {
@@ -1904,7 +2259,7 @@ export default function App() {
             <span>NIMS Exam Portal</span>
           </button>
 
-          {/* Zone 2: Clean single-line navigation links */}
+          {/* Zone 2: Clean single-line 3-portal navigation links */}
           {studentStep !== 'testing' && (
             <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
               <button
@@ -1920,9 +2275,28 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode(loggedInAdmin ? 'adminDashboard' : 'adminLogin')}
+                onClick={() =>
+                  setViewMode(
+                    loggedInAdmin?.role === 'faculty' ? 'teacherDashboard' : 'teacherLogin'
+                  )
+                }
                 className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-                  viewMode !== 'student'
+                  viewMode === 'teacherLogin' || viewMode === 'teacherDashboard'
+                    ? 'text-slate-900 border-indigo-600 font-semibold'
+                    : 'text-slate-600 border-transparent hover:text-slate-900'
+                }`}
+              >
+                Teacher Portal
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setViewMode(
+                    loggedInAdmin?.role === 'power' ? 'adminDashboard' : 'adminLogin'
+                  )
+                }
+                className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                  viewMode === 'adminLogin' || viewMode === 'adminDashboard'
                     ? 'text-slate-900 border-indigo-600 font-semibold'
                     : 'text-slate-600 border-transparent hover:text-slate-900'
                 }`}
@@ -1953,7 +2327,20 @@ export default function App() {
                   <span>{formatTime(timeRemaining)}</span>
                 </div>
               </div>
-            ) : viewMode === 'adminDashboard' && loggedInAdmin ? (
+            ) : viewMode === 'teacherDashboard' && loggedInAdmin?.role === 'faculty' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setLoggedInAdmin(null);
+                  setViewMode('teacherLogin');
+                  showToast('Logged out of Teacher Portal.', 'info');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Teacher Logout</span>
+              </button>
+            ) : viewMode === 'adminDashboard' && loggedInAdmin?.role === 'power' ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1986,20 +2373,65 @@ export default function App() {
                 onClick={() =>
                   setViewMode(
                     viewMode === 'student'
-                      ? loggedInAdmin
-                        ? 'adminDashboard'
-                        : 'adminLogin'
+                      ? loggedInAdmin?.role === 'faculty'
+                        ? 'teacherDashboard'
+                        : 'teacherLogin'
                       : 'student'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>{viewMode === 'student' ? 'Admin Panel' : 'Student Portal'}</span>
+                <span>{viewMode === 'student' ? 'Teacher Portal' : 'Student Portal'}</span>
               </button>
             )}
           </div>
         </div>
+
+        {/* Mobile 3-Portal Switcher */}
+        {studentStep !== 'testing' && (
+          <div className="md:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-1.5 bg-slate-50/70">
+            <button
+              type="button"
+              onClick={() => setViewMode('student')}
+              className={`flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                viewMode === 'student'
+                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
+                  : 'text-slate-600'
+              }`}
+            >
+              Students
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setViewMode(
+                  loggedInAdmin?.role === 'faculty' ? 'teacherDashboard' : 'teacherLogin'
+                )
+              }
+              className={`flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                viewMode === 'teacherLogin' || viewMode === 'teacherDashboard'
+                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
+                  : 'text-slate-600'
+              }`}
+            >
+              Teacher
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setViewMode(loggedInAdmin?.role === 'power' ? 'adminDashboard' : 'adminLogin')
+              }
+              className={`flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                viewMode === 'adminLogin' || viewMode === 'adminDashboard'
+                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
+                  : 'text-slate-600'
+              }`}
+            >
+              Admin Console
+            </button>
+          </div>
+        )}
       </header>
 
       {/* MAIN CONTENT */}
@@ -2055,12 +2487,87 @@ export default function App() {
             existingUserEmail={user?.email || ''}
             handleContinueExistingStudentSession={handleContinueExistingStudentSession}
           />
+        ) : viewMode === 'teacherLogin' || viewMode === 'teacherDashboard' ? (
+          <TeacherPortal
+            mode={
+              viewMode === 'teacherDashboard' && loggedInAdmin?.role === 'faculty'
+                ? 'teacherDashboard'
+                : 'teacherLogin'
+            }
+            loggedInTeacher={loggedInAdmin?.role === 'faculty' ? loggedInAdmin : null}
+            teacherLoginError={teacherLoginError}
+            teacherIdentifierInput={teacherIdentifierInput}
+            setTeacherIdentifierInput={setTeacherIdentifierInput}
+            teacherPassInput={teacherPassInput}
+            setTeacherPassInput={setTeacherPassInput}
+            handleTeacherCredentialLogin={handleTeacherCredentialLogin}
+            handleGoogleTeacherSignIn={handleGoogleTeacherSignIn}
+            isCloudTeacherSynced={Boolean(user && isFirebaseAdmin)}
+            existingFirebaseTeacherEmail={user?.email || ''}
+            handleContinueExistingTeacherSession={handleContinueExistingTeacherSession}
+            onSwitchToAdminLogin={() =>
+              setViewMode(loggedInAdmin?.role === 'power' ? 'adminDashboard' : 'adminLogin')
+            }
+            teacherTab={teacherTab}
+            setTeacherTab={setTeacherTab}
+            selectedSubmissionModal={selectedSubmissionModal}
+            setSelectedSubmissionModal={setSelectedSubmissionModal}
+            scopedSubmissions={scopedSubmissions}
+            filteredSubmissions={filteredSubmissions}
+            scopedTestRooms={scopedTestRooms}
+            scopedQuestions={scopedQuestions}
+            scopedTopics={scopedTopics}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
+            filterTestId={filterTestId}
+            setFilterTestId={setFilterTestId}
+            filterStatus={filterStatus}
+            setFilterStatus={setFilterStatus}
+            handleExportResultsCsv={handleExportResultsCsv}
+            newRoomId={newRoomId}
+            setNewRoomId={setNewRoomId}
+            newRoomPass={newRoomPass}
+            setNewRoomPass={setNewRoomPass}
+            newRoomTopic={newRoomTopic}
+            setNewRoomTopic={setNewRoomTopic}
+            newRoomQCount={newRoomQCount}
+            setNewRoomQCount={setNewRoomQCount}
+            newRoomDuration={newRoomDuration}
+            setNewRoomDuration={setNewRoomDuration}
+            newRoomPassPct={newRoomPassPct}
+            setNewRoomPassPct={setNewRoomPassPct}
+            handleCreateTestRoom={handleCreateTestRoom}
+            handleDeleteTestRoom={handleDeleteTestRoom}
+            handleShareTestRoom={handleShareTestRoom}
+            qEntryMode={qEntryMode}
+            setQEntryMode={setQEntryMode}
+            targetTopic={targetTopic}
+            setTargetTopic={setTargetTopic}
+            customTopicInput={customTopicInput}
+            setCustomTopicInput={setCustomTopicInput}
+            aiPasteText={aiPasteText}
+            setAiPasteText={setAiPasteText}
+            aiParsedPreview={aiParsedPreview}
+            handleImportAiQuestions={handleImportAiQuestions}
+            newQText={newQText}
+            setNewQText={setNewQText}
+            newQOptions={newQOptions}
+            setNewQOptions={setNewQOptions}
+            newQCorrect={newQCorrect}
+            setNewQCorrect={setNewQCorrect}
+            handleAddSingleQuestion={handleAddSingleQuestion}
+            handleDeleteQuestion={handleDeleteQuestion}
+          />
         ) : (
           <AdminPortal
-            mode={viewMode === 'adminDashboard' && loggedInAdmin ? 'adminDashboard' : 'adminLogin'}
+            mode={
+              viewMode === 'adminDashboard' && loggedInAdmin?.role === 'power'
+                ? 'adminDashboard'
+                : 'adminLogin'
+            }
             isAdminConfigLoaded={isAdminConfigLoaded}
             powerAdminConfig={powerAdminConfig}
-            loggedInAdmin={loggedInAdmin}
+            loggedInAdmin={loggedInAdmin?.role === 'power' ? loggedInAdmin : null}
             adminLoginError={adminLoginError}
             setAdminLoginError={setAdminLoginError}
             showPowerResetView={showPowerResetView}
@@ -2089,9 +2596,16 @@ export default function App() {
             setAdminPassInput={setAdminPassInput}
             handleUnifiedAdminLogin={handleUnifiedAdminLogin}
             handleGoogleAdminSignIn={handleGoogleAdminSignIn}
-            isCloudAdminSynced={Boolean(user && isFirebaseAdmin)}
-            existingFirebaseAdminEmail={user && isFirebaseAdmin ? user.email || '' : ''}
+            isCloudAdminSynced={Boolean(user && isPowerFirebaseAdmin && isAdminConsoleEmail(user.email))}
+            existingFirebaseAdminEmail={
+              user && isPowerFirebaseAdmin && isAdminConsoleEmail(user.email)
+                ? user.email || ''
+                : ''
+            }
             handleContinueExistingAdminSession={handleContinueExistingAdminSession}
+            onSwitchToTeacherLogin={() =>
+              setViewMode(loggedInAdmin?.role === 'faculty' ? 'teacherDashboard' : 'teacherLogin')
+            }
             adminTab={adminTab}
             setAdminTab={setAdminTab}
             selectedSubmissionModal={selectedSubmissionModal}
@@ -2127,6 +2641,7 @@ export default function App() {
             setNewRoomPassPct={setNewRoomPassPct}
             handleCreateTestRoom={handleCreateTestRoom}
             handleDeleteTestRoom={handleDeleteTestRoom}
+            handleShareTestRoom={handleShareTestRoom}
             qEntryMode={qEntryMode}
             setQEntryMode={setQEntryMode}
             targetTopic={targetTopic}
@@ -2147,6 +2662,8 @@ export default function App() {
             handleDeleteQuestion={handleDeleteQuestion}
             newSubName={newSubName}
             setNewSubName={setNewSubName}
+            newSubEmail={newSubEmail}
+            setNewSubEmail={setNewSubEmail}
             newSubPass={newSubPass}
             setNewSubPass={setNewSubPass}
             newSubDept={newSubDept}

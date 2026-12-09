@@ -99,6 +99,7 @@
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "identifier": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
         "passwordHash": { "type": "string", "minLength": 8, "maxLength": 128 },
         "department": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["active", "suspended"] },
@@ -106,6 +107,22 @@
         "createdAt": { "type": "number" }
       },
       "required": ["name", "identifier", "passwordHash", "status", "createdByUid", "createdAt"]
+    },
+    "FacultyInvite": {
+      "title": "FacultyInvite",
+      "description": "Email-keyed active teacher authorization record for Teacher Portal Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "facultyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "identifier": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["facultyId", "email", "name", "identifier", "status", "createdByUid", "createdAt"]
     },
     "AdminRole": {
       "title": "AdminRole",
@@ -144,6 +161,10 @@
     "/faculty_admins/{facultyId}": {
       "schema": { "$ref": "#/entities/FacultyAdmin" },
       "description": "Instructor admin accounts created by the Power Admin."
+    },
+    "/faculty_invites/{email}": {
+      "schema": { "$ref": "#/entities/FacultyInvite" },
+      "description": "Teacher email authorization index for Teacher Portal sign-in."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRole" },

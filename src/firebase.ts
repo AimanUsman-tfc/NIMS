@@ -7,16 +7,17 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'aimanusman26719@gmail.com';
-export const BOOTSTRAPPED_ADMIN_EMAILS = [
-  'aimanusman26719@gmail.com',
-  'usman.tfc@gmail.com'
-];
+export const ADMIN_CONSOLE_EMAIL = 'usman.tfc@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'usman.tfc@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS = ['usman.tfc@gmail.com'];
+
+export function isAdminConsoleEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === ADMIN_CONSOLE_EMAIL;
+}
 
 export function isBootstrappedAdminEmail(email?: string | null): boolean {
-  if (!email) return false;
-  const normalized = email.trim().toLowerCase();
-  return BOOTSTRAPPED_ADMIN_EMAILS.includes(normalized);
+  return isAdminConsoleEmail(email);
 }
 
 export enum OperationType {

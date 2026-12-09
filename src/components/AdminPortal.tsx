@@ -12,6 +12,7 @@ import {
   BookOpen,
   Lock,
   Search,
+  Share2,
   Sparkles,
   KeyRound,
   RefreshCw,
@@ -72,6 +73,7 @@ interface AdminPortalProps {
   isCloudAdminSynced: boolean;
   existingFirebaseAdminEmail: string;
   handleContinueExistingAdminSession: () => void;
+  onSwitchToTeacherLogin: () => void;
   // Dashboard props
   adminTab: AdminTab;
   setAdminTab: (tab: AdminTab) => void;
@@ -109,6 +111,7 @@ interface AdminPortalProps {
   setNewRoomPassPct: (val: number) => void;
   handleCreateTestRoom: (e: React.FormEvent) => void;
   handleDeleteTestRoom: (id: string) => void;
+  handleShareTestRoom: (room: TestRoom) => void;
   // Question bank
   qEntryMode: 'ai' | 'single';
   setQEntryMode: (mode: 'ai' | 'single') => void;
@@ -131,6 +134,8 @@ interface AdminPortalProps {
   // Power admin management
   newSubName: string;
   setNewSubName: (val: string) => void;
+  newSubEmail: string;
+  setNewSubEmail: (val: string) => void;
   newSubPass: string;
   setNewSubPass: (val: string) => void;
   newSubDept: string;
@@ -187,6 +192,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     isCloudAdminSynced,
     existingFirebaseAdminEmail,
     handleContinueExistingAdminSession,
+    onSwitchToTeacherLogin,
     adminTab,
     setAdminTab,
     selectedSubmissionModal,
@@ -222,6 +228,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     setNewRoomPassPct,
     handleCreateTestRoom,
     handleDeleteTestRoom,
+    handleShareTestRoom,
     qEntryMode,
     setQEntryMode,
     targetTopic,
@@ -242,6 +249,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     handleDeleteQuestion,
     newSubName,
     setNewSubName,
+    newSubEmail,
+    setNewSubEmail,
     newSubPass,
     setNewSubPass,
     newSubDept,
@@ -273,7 +282,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
               </div>
               <h2 className="text-2xl font-bold text-slate-900">Initialize Power Admin</h2>
               <p className="text-slate-500 text-sm mt-1">
-                Create the master Power Admin account or sign in directly with your authorized Google Admin account.
+                Sign in directly with <strong>usman.tfc@gmail.com</strong> using Google, or set backup credentials for <strong>usman.tfc@gmail.com</strong>.
               </p>
             </div>
 
@@ -306,7 +315,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
               className="w-full mb-4 py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm rounded-lg border border-slate-300 flex items-center justify-center gap-2 transition-colors"
             >
               <ShieldCheck className="w-4 h-4 text-indigo-600" />
-              <span>Sign In with Authorized Google Admin</span>
+              <span>Sign In with Google (usman.tfc@gmail.com)</span>
             </button>
 
             <div className="relative flex py-2 items-center mb-4">
@@ -342,7 +351,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   <input
                     type="email"
                     required
-                    placeholder="admin@nims.edu"
+                    placeholder="usman.tfc@gmail.com"
                     value={initPowerEmail}
                     onChange={(e) => setInitPowerEmail(e.target.value)}
                     className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-amber-500 outline-none"
@@ -499,9 +508,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
               <div className="w-11 h-11 bg-slate-900 text-white rounded-lg flex items-center justify-center mb-4">
                 <Lock className="w-5 h-5" />
               </div>
-              <h2 className="text-2xl font-bold text-slate-900">NIMS Admin Login</h2>
+              <h2 className="text-2xl font-bold text-slate-900">NIMS Admin Console</h2>
               <p className="text-slate-500 text-sm mt-1">
-                Sign in with Teacher Name &amp; Password, Power Admin Email, or Google Admin.
+                Authorized exclusively for <strong>usman.tfc@gmail.com</strong>.
               </p>
             </div>
 
@@ -534,7 +543,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
               className="w-full mb-4 py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm rounded-lg border border-slate-300 flex items-center justify-center gap-2 transition-colors"
             >
               <ShieldCheck className="w-4 h-4 text-indigo-600" />
-              <span>Sign In with Google Admin</span>
+              <span>Sign In with Google (usman.tfc@gmail.com)</span>
             </button>
 
             <div className="relative flex py-1.5 items-center mb-4">
@@ -546,14 +555,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
             <form onSubmit={handleUnifiedAdminLogin} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                  Teacher Name / Power Admin Email
+                  Admin Email
                 </label>
                 <div className="relative">
                   <UserCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                   <input
                     type="text"
                     required
-                    placeholder="Teacher Name or Email"
+                    placeholder="usman.tfc@gmail.com"
                     value={adminIdentifierInput}
                     onChange={(e) => setAdminIdentifierInput(e.target.value)}
                     className="w-full pl-10 pr-4 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
@@ -585,7 +594,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
               </button>
             </form>
 
-            <div className="mt-5 pt-4 border-t border-slate-200 text-center">
+            <div className="mt-5 pt-4 border-t border-slate-200 text-center space-y-2.5">
               <button
                 type="button"
                 onClick={() => {
@@ -597,6 +606,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                 <Key className="w-3.5 h-3.5" />
                 <span>Reset Power Admin Password (Recovery Key)</span>
               </button>
+              <div>
+                <button
+                  type="button"
+                  onClick={onSwitchToTeacherLogin}
+                  className="text-xs font-semibold text-indigo-600 hover:underline"
+                >
+                  Faculty / Teacher? Open Teacher Portal
+                </button>
+              </div>
             </div>
           </>
         )}
@@ -1173,14 +1191,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteTestRoom(room.id)}
-                        className="self-end sm:self-center p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                        title="Delete Test Room"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-2 self-end sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => handleShareTestRoom(room)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap"
+                          title="Copy Test ID & Password for Students"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>Share</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTestRoom(room.id)}
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                          title="Delete Test Room"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -1454,6 +1483,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Teacher Google Email (For Multi-PC Cloud Login)
+                    </label>
+                    <input
+                      type="email"
+                      placeholder="teacher@gmail.com (Recommended)"
+                      value={newSubEmail}
+                      onChange={(e) => setNewSubEmail(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Assigned Password
                     </label>
                     <input
@@ -1573,8 +1615,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                               </span>
                             </div>
                             <p className="text-xs text-slate-500 mt-0.5">
-                              {faculty.department || 'BSIT Department'} · Created{' '}
-                              {new Date(faculty.createdAt).toLocaleDateString()}
+                              {faculty.department || 'BSIT Department'}
+                              {faculty.email ? (
+                                <>
+                                  {' · '}
+                                  <span className="font-mono text-indigo-700">{faculty.email}</span>
+                                </>
+                              ) : (
+                                ' · Local credentials only'
+                              )}
+                              {' · '}Created {new Date(faculty.createdAt).toLocaleDateString()}
                             </p>
                           </div>
 

@@ -85,10 +85,22 @@ export interface FacultyAdmin {
   id: string;
   name: string;
   identifier: string;
+  email?: string;
   passwordHash: string;
   department?: string;
   status: 'active' | 'suspended';
   createdByUid?: string;
+  createdAt: number;
+}
+
+export interface FacultyInvite {
+  facultyId: string;
+  email: string;
+  name: string;
+  identifier: string;
+  department?: string;
+  status: 'active' | 'suspended';
+  createdByUid: string;
   createdAt: number;
 }
 
@@ -101,10 +113,16 @@ export interface LoggedInAdmin {
   department?: string;
 }
 
-export type ViewMode = 'student' | 'adminLogin' | 'adminDashboard';
+export type ViewMode =
+  | 'student'
+  | 'teacherLogin'
+  | 'teacherDashboard'
+  | 'adminLogin'
+  | 'adminDashboard';
 export type StudentStep = 'login' | 'registration' | 'cooldown' | 'testing' | 'result';
 export type StudentAuthMode = 'signin' | 'signup' | 'forgot';
 export type AdminTab = 'results' | 'rooms' | 'questions' | 'admins';
+export type TeacherTab = 'results' | 'rooms' | 'questions';
 export type ToastType = 'info' | 'success' | 'warning' | 'error';
 
 export interface ToastMessage {

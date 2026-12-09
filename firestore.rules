@@ -8,7 +8,7 @@ service cloud.firestore {
 
     // Reusable Hardened Helpers
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.@%]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.@%+]+$');
     }
 
     function incoming() {
@@ -28,10 +28,9 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isEmailVerified() && (
-        request.auth.token.email == 'aimanusman26719@gmail.com' ||
-        request.auth.token.email == 'usman.tfc@gmail.com'
-      );
+      return isEmailVerified() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'usman.tfc@gmail.com';
     }
 
     function isPowerAdmin() {
@@ -42,11 +41,21 @@ service cloud.firestore {
       );
     }
 
-    function isAdmin() {
-      return isPowerAdmin() || (
-        isEmailVerified() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+    function isFaculty() {
+      return isEmailVerified() && (
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'faculty'
+        ) || (
+          request.auth.token.email is string &&
+          exists(/databases/$(database)/documents/faculty_invites/$(request.auth.token.email.lower())) &&
+          get(/databases/$(database)/documents/faculty_invites/$(request.auth.token.email.lower())).data.status == 'active'
+        )
       );
+    }
+
+    function isAdmin() {
+      return isPowerAdmin() || isFaculty();
     }
 
     // Entity Validation Blueprints
@@ -133,10 +142,24 @@ service cloud.firestore {
 
     function isValidFacultyAdmin(data) {
       return data.keys().hasAll(['name', 'identifier', 'passwordHash', 'status', 'createdByUid', 'createdAt']) &&
-        data.keys().hasOnly(['name', 'identifier', 'passwordHash', 'department', 'status', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'identifier', 'email', 'passwordHash', 'department', 'status', 'createdByUid', 'createdAt']) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 120 &&
         data.passwordHash is string && data.passwordHash.size() >= 8 && data.passwordHash.size() <= 128 &&
+        data.status in ['active', 'suspended'] &&
+        data.createdByUid is string && data.createdByUid == request.auth.uid &&
+        data.createdAt is number &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 120));
+    }
+
+    function isValidFacultyInvite(data) {
+      return data.keys().hasAll(['facultyId', 'email', 'name', 'identifier', 'status', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['facultyId', 'email', 'name', 'identifier', 'department', 'status', 'createdByUid', 'createdAt']) &&
+        data.facultyId is string && data.facultyId.size() >= 1 && data.facultyId.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 120 &&
         data.status in ['active', 'suspended'] &&
         data.createdByUid is string && data.createdByUid == request.auth.uid &&
         data.createdAt is number &&
@@ -207,21 +230,71 @@ service cloud.firestore {
 
     // Collection: faculty_admins
     match /faculty_admins/{facultyId} {
-      allow get: if isPowerAdmin() && isValidId(facultyId);
+      allow get: if isValidId(facultyId) && (
+        isPowerAdmin() ||
+        (isEmailVerified() && facultyId == request.auth.uid)
+      );
       allow list: if isPowerAdmin();
-      allow create: if isPowerAdmin() && isValidId(facultyId) && isValidFacultyAdmin(incoming());
+      allow create: if isValidId(facultyId) && isValidFacultyAdmin(incoming()) && (
+        isPowerAdmin() ||
+        (
+          isEmailVerified() &&
+          request.auth.token.email is string &&
+          facultyId == request.auth.uid &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().status == 'active' &&
+          ('email' in incoming()) &&
+          incoming().email == request.auth.token.email.lower()
+        )
+      );
       allow update: if isPowerAdmin() && isValidId(facultyId) && isValidFacultyAdmin(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'passwordHash', 'department', 'name', 'identifier']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'passwordHash', 'department', 'name', 'identifier', 'email']) &&
         incoming().createdAt == existing().createdAt &&
         incoming().createdByUid == existing().createdByUid;
       allow delete: if isPowerAdmin() && isValidId(facultyId);
+    }
+
+    // Collection: faculty_invites
+    match /faculty_invites/{email} {
+      allow get: if isValidId(email) && (
+        isPowerAdmin() ||
+        (isEmailVerified() && request.auth.token.email is string && request.auth.token.email.lower() == email)
+      );
+      allow list: if isPowerAdmin();
+      allow create: if isValidId(email) && isValidFacultyInvite(incoming()) && incoming().email == email && (
+        isPowerAdmin() ||
+        (
+          isEmailVerified() &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == email &&
+          incoming().facultyId == request.auth.uid &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().status == 'active'
+        )
+      );
+      allow update: if isPowerAdmin() && isValidId(email) && isValidFacultyInvite(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdByUid == existing().createdByUid;
+      allow delete: if isPowerAdmin() && isValidId(email);
     }
 
     // Collection: admins
     match /admins/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (uid == request.auth.uid || isPowerAdmin());
       allow list: if isPowerAdmin();
-      allow create, update: if isPowerAdmin() && isValidId(uid) && isValidAdminRole(incoming());
+      allow create: if isValidId(uid) && isValidAdminRole(incoming()) && (
+        isPowerAdmin() ||
+        (
+          isEmailVerified() &&
+          request.auth.token.email is string &&
+          uid == request.auth.uid &&
+          incoming().role == 'faculty' &&
+          ('email' in incoming()) &&
+          incoming().email == request.auth.token.email.lower()
+        )
+      );
+      allow update: if isPowerAdmin() && isValidId(uid) && isValidAdminRole(incoming());
       allow delete: if isPowerAdmin() && isValidId(uid);
     }
   }
