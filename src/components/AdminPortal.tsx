@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ShieldCheck,
   AlertTriangle,
@@ -24,7 +25,9 @@ import {
   Crown,
   UserPlus,
   UserX,
-  Key
+  Key,
+  GraduationCap,
+  Pencil
 } from 'lucide-react';
 import { formatTime, ParsedMcq } from '../utils/examHelpers';
 import type {
@@ -34,6 +37,7 @@ import type {
   LoggedInAdmin,
   PowerAdminConfig,
   Question,
+  StudentProfile,
   TestRoom
 } from '../types';
 
@@ -153,6 +157,32 @@ interface AdminPortalProps {
   powerNewRecoveryKeyInput: string;
   setPowerNewRecoveryKeyInput: (val: string) => void;
   handleChangePowerAdminPassword: (e: React.FormEvent) => void;
+  // Power admin: student account management
+  studentDirectoryList: StudentProfile[];
+  editingStudentProfile: StudentProfile | null;
+  stuNameInput: string;
+  setStuNameInput: (val: string) => void;
+  stuClassInput: string;
+  setStuClassInput: (val: string) => void;
+  stuRollNoInput: string;
+  setStuRollNoInput: (val: string) => void;
+  stuIdInput: string;
+  setStuIdInput: (val: string) => void;
+  stuEmailInput: string;
+  setStuEmailInput: (val: string) => void;
+  stuPassInput: string;
+  setStuPassInput: (val: string) => void;
+  stuStatusInput: 'active' | 'suspended';
+  setStuStatusInput: (val: 'active' | 'suspended') => void;
+  studentSearchQuery: string;
+  setStudentSearchQuery: (val: string) => void;
+  confirmDeleteStudentId: string | null;
+  setConfirmDeleteStudentId: (val: string | null) => void;
+  handleEditStudentClick: (student: StudentProfile) => void;
+  handleCancelEditStudent: () => void;
+  handleSaveStudentAccount: (e: React.FormEvent) => void;
+  handleToggleStudentStatus: (student: StudentProfile) => void;
+  handleDeleteStudentAccount: (student: StudentProfile) => void;
 }
 
 export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
@@ -267,7 +297,32 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     setPowerNewPassInput,
     powerNewRecoveryKeyInput,
     setPowerNewRecoveryKeyInput,
-    handleChangePowerAdminPassword
+    handleChangePowerAdminPassword,
+    studentDirectoryList,
+    editingStudentProfile,
+    stuNameInput,
+    setStuNameInput,
+    stuClassInput,
+    setStuClassInput,
+    stuRollNoInput,
+    setStuRollNoInput,
+    stuIdInput,
+    setStuIdInput,
+    stuEmailInput,
+    setStuEmailInput,
+    stuPassInput,
+    setStuPassInput,
+    stuStatusInput,
+    setStuStatusInput,
+    studentSearchQuery,
+    setStudentSearchQuery,
+    confirmDeleteStudentId,
+    setConfirmDeleteStudentId,
+    handleEditStudentClick,
+    handleCancelEditStudent,
+    handleSaveStudentAccount,
+    handleToggleStudentStatus,
+    handleDeleteStudentAccount
   } = props;
 
   if (mode === 'adminLogin') {
@@ -626,27 +681,46 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     return (
       <div className="space-y-6">
         {/* Answer Sheet Inspection Modal */}
-        {selectedSubmissionModal && (
-          <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
-            <div className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden">
-              <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-indigo-300 font-semibold">
-                    NIMS Exam Answer Sheet · {selectedSubmissionModal.testId}
-                  </p>
-                  <h3 className="text-lg font-bold mt-0.5">
-                    {selectedSubmissionModal.studentName} ({selectedSubmissionModal.studentRollNo})
-                  </h3>
-                  <p className="text-xs text-slate-300">{selectedSubmissionModal.studentEmail}</p>
+        <AnimatePresence>
+          {selectedSubmissionModal && (
+            <motion.div
+              key="admin-submission-modal"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 6 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden"
+              >
+                <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
+                  <div>
+                    <p className="text-xs text-indigo-300 font-semibold">
+                      NIMS Exam Answer Sheet · {selectedSubmissionModal.testId}
+                    </p>
+                    <h3 className="text-lg font-bold mt-0.5">
+                      {selectedSubmissionModal.studentName} ({selectedSubmissionModal.studentRollNo})
+                    </h3>
+                    <p className="text-xs text-slate-300">
+                      {selectedSubmissionModal.studentEmail}
+                      {selectedSubmissionModal.studentClass
+                        ? ` · ${selectedSubmissionModal.studentClass}`
+                        : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubmissionModal(null)}
+                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedSubmissionModal(null)}
-                  className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
 
               <div className="p-5 overflow-y-auto space-y-3 flex-1">
                 <div className="grid grid-cols-3 gap-3 text-center bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
@@ -707,9 +781,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   </p>
                 )}
               </div>
-            </div>
-          </div>
-        )}
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {!isCloudAdminSynced && (
           <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -763,52 +838,103 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
               <button
                 type="button"
                 onClick={() => setAdminTab('results')}
-                className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   adminTab === 'results'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Users className="w-3.5 h-3.5" />
-                <span>Results ({scopedSubmissions.length})</span>
+                {adminTab === 'results' && (
+                  <motion.span
+                    layoutId="admin-tab-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                    className="absolute inset-0 bg-white rounded-md shadow-xs"
+                  />
+                )}
+                <Users className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">Results ({scopedSubmissions.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setAdminTab('rooms')}
-                className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   adminTab === 'rooms'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <DoorOpen className="w-3.5 h-3.5" />
-                <span>Test Rooms ({scopedTestRooms.length})</span>
+                {adminTab === 'rooms' && (
+                  <motion.span
+                    layoutId="admin-tab-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                    className="absolute inset-0 bg-white rounded-md shadow-xs"
+                  />
+                )}
+                <DoorOpen className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">Test Rooms ({scopedTestRooms.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setAdminTab('questions')}
-                className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   adminTab === 'questions'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>Question Bank ({scopedQuestions.length})</span>
+                {adminTab === 'questions' && (
+                  <motion.span
+                    layoutId="admin-tab-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                    className="absolute inset-0 bg-white rounded-md shadow-xs"
+                  />
+                )}
+                <BookOpen className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">Question Bank ({scopedQuestions.length})</span>
               </button>
               {loggedInAdmin.role === 'power' && (
-                <button
-                  type="button"
-                  onClick={() => setAdminTab('admins')}
-                  className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                    adminTab === 'admins'
-                      ? 'bg-white text-amber-800 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Crown className="w-3.5 h-3.5" />
-                  <span>Admins ({facultyAdmins.length})</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('students')}
+                    className={`relative px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      adminTab === 'students'
+                        ? 'text-indigo-700'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {adminTab === 'students' && (
+                      <motion.span
+                        layoutId="admin-tab-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                        className="absolute inset-0 bg-white rounded-md shadow-xs"
+                      />
+                    )}
+                    <GraduationCap className="w-3.5 h-3.5 relative z-10" />
+                    <span className="relative z-10">
+                      Students ({studentDirectoryList.length})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('admins')}
+                    className={`relative px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      adminTab === 'admins'
+                        ? 'text-amber-800'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {adminTab === 'admins' && (
+                      <motion.span
+                        layoutId="admin-tab-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                        className="absolute inset-0 bg-white rounded-md shadow-xs"
+                      />
+                    )}
+                    <Crown className="w-3.5 h-3.5 relative z-10" />
+                    <span className="relative z-10">Admins ({facultyAdmins.length})</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -845,8 +971,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
           </div>
         </div>
 
-        {/* TAB 1: STUDENT RESULTS */}
-        {adminTab === 'results' && (
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={adminTab}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {/* TAB 1: STUDENT RESULTS */}
+            {adminTab === 'results' && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="flex flex-wrap gap-3 flex-1">
@@ -945,7 +1079,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                       <tr key={sub.id || i} className="hover:bg-slate-50 transition-colors">
                         <td className="py-3 px-4">
                           <div className="font-semibold text-slate-900">{sub.studentName}</div>
-                          <div className="text-xs font-mono text-indigo-700">{sub.studentRollNo}</div>
+                          <div className="text-xs font-mono text-indigo-700">
+                            {sub.studentRollNo}
+                            {sub.studentClass ? (
+                              <span className="font-sans text-slate-500"> · {sub.studentClass}</span>
+                            ) : null}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600">{sub.studentEmail}</td>
                         <td className="py-3 px-4">
@@ -1453,7 +1592,334 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
           </div>
         )}
 
-        {/* TAB 4: MANAGE ADMINS (POWER ADMIN ONLY) */}
+        {/* TAB 4: STUDENT ACCOUNTS (POWER ADMIN ONLY) */}
+        {adminTab === 'students' && loggedInAdmin.role === 'power' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 shadow-xs h-fit">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="flex items-center gap-2">
+                  <GraduationCap className="w-5 h-5 text-indigo-600" />
+                  <h3 className="text-lg font-bold text-slate-900">
+                    {editingStudentProfile ? 'Edit Student Account' : 'Create Student Account'}
+                  </h3>
+                </div>
+                {editingStudentProfile && (
+                  <button
+                    type="button"
+                    onClick={handleCancelEditStudent}
+                    className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline"
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 mb-4">
+                {editingStudentProfile
+                  ? 'Update student name, class, roll number, student ID, email, password, or access status.'
+                  : 'Pre-register or assign login credentials, class, roll number, and student ID.'}
+              </p>
+
+              <form onSubmit={handleSaveStudentAccount} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Student Full Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Ayesha Khan"
+                    value={stuNameInput}
+                    onChange={(e) => setStuNameInput(e.target.value)}
+                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Class / Program
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. BSIT 6th Semester"
+                    value={stuClassInput}
+                    onChange={(e) => setStuClassInput(e.target.value)}
+                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Roll Number
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="BSIT-2026-042"
+                      value={stuRollNoInput}
+                      onChange={(e) => setStuRollNoInput(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Student ID (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="NIMS-1042"
+                      value={stuIdInput}
+                      onChange={(e) => setStuIdInput(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none font-mono uppercase"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Student Email / Login ID
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="student@gmail.com"
+                    value={stuEmailInput}
+                    onChange={(e) => setStuEmailInput(e.target.value)}
+                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {editingStudentProfile ? 'New Password (Optional)' : 'Password (Optional)'}
+                    </label>
+                    <input
+                      type="password"
+                      placeholder={
+                        editingStudentProfile ? 'Keep existing' : 'Min 4 characters'
+                      }
+                      value={stuPassInput}
+                      onChange={(e) => setStuPassInput(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Account Status
+                    </label>
+                    <select
+                      value={stuStatusInput}
+                      onChange={(e) =>
+                        setStuStatusInput(
+                          e.target.value === 'suspended' ? 'suspended' : 'active'
+                        )
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white outline-none"
+                    >
+                      <option value="active">Active</option>
+                      <option value="suspended">Suspended</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
+                  >
+                    {editingStudentProfile ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Save Changes</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="w-4 h-4" />
+                        <span>Save Student Account</span>
+                      </>
+                    )}
+                  </button>
+                  {editingStudentProfile && (
+                    <button
+                      type="button"
+                      onClick={handleCancelEditStudent}
+                      className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold rounded-lg transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+
+            <div className="lg:col-span-7">
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-4 border-b border-slate-200">
+                  <div>
+                    <h3 className="font-bold text-slate-900">
+                      Registered Students ({studentDirectoryList.length})
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Changes sync automatically to the student&apos;s Google or ID login.
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      placeholder="Search Name, Class, Roll, ID..."
+                      value={studentSearchQuery}
+                      onChange={(e) => setStudentSearchQuery(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                {(() => {
+                  const q = studentSearchQuery.trim().toLowerCase();
+                  const visibleStudents = q
+                    ? studentDirectoryList.filter(
+                        (s) =>
+                          (s.name || '').toLowerCase().includes(q) ||
+                          (s.rollNo || '').toLowerCase().includes(q) ||
+                          (s.className || '').toLowerCase().includes(q) ||
+                          (s.studentId || '').toLowerCase().includes(q) ||
+                          (s.email || '').toLowerCase().includes(q)
+                      )
+                    : studentDirectoryList;
+
+                  if (visibleStudents.length === 0) {
+                    return (
+                      <div className="text-center py-12 text-slate-400 text-sm">
+                        {studentDirectoryList.length === 0
+                          ? 'No student accounts recorded yet. Add a student on the left or wait for students to sign in.'
+                          : 'No students match your search filter.'}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="divide-y divide-slate-200 max-h-[600px] overflow-y-auto pr-1">
+                      {visibleStudents.map((stu) => {
+                        const rowKey = stu.id || stu.email;
+                        const isConfirmingDelete = confirmDeleteStudentId === rowKey;
+                        const isSuspended = stu.status === 'suspended';
+
+                        return (
+                          <div key={rowKey} className="py-4 first:pt-0 last:pb-0 space-y-2.5">
+                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h4 className="font-bold text-slate-900">{stu.name}</h4>
+                                  <span
+                                    className={`text-xs font-semibold ${
+                                      isSuspended ? 'text-rose-700' : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    · {isSuspended ? 'Suspended' : 'Active'}
+                                  </span>
+                                  {stu.passwordHash && (
+                                    <span className="text-[11px] font-medium text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                      Password Set
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="text-xs text-slate-600 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                  <span className="font-mono font-semibold text-indigo-700">
+                                    Roll: {stu.rollNo}
+                                  </span>
+                                  {stu.className && (
+                                    <span>
+                                      Class: <strong className="text-slate-800">{stu.className}</strong>
+                                    </span>
+                                  )}
+                                  {stu.studentId && (
+                                    <span className="font-mono">
+                                      ID: <strong className="text-slate-800">{stu.studentId}</strong>
+                                    </span>
+                                  )}
+                                </div>
+
+                                <p className="text-xs text-slate-500 font-mono mt-0.5 truncate">
+                                  {stu.email}
+                                </p>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditStudentClick(stu)}
+                                  className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg flex items-center gap-1 transition-colors"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>Edit</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleStudentStatus(stu)}
+                                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors ${
+                                    isSuspended
+                                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                      : 'bg-amber-100 hover:bg-amber-200 text-amber-900'
+                                  }`}
+                                >
+                                  {isSuspended ? (
+                                    <>
+                                      <UserCheck className="w-3.5 h-3.5" />
+                                      <span>Activate</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <UserX className="w-3.5 h-3.5" />
+                                      <span>Suspend</span>
+                                    </>
+                                  )}
+                                </button>
+
+                                {isConfirmingDelete ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteStudentAccount(stu)}
+                                      className="px-2.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition-colors"
+                                    >
+                                      Confirm Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteStudentId(null)}
+                                      className="px-2 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteStudentId(rowKey)}
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                                    title="Delete Student Account"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: MANAGE ADMINS (POWER ADMIN ONLY) */}
         {adminTab === 'admins' && loggedInAdmin.role === 'power' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 space-y-6">
@@ -1700,6 +2166,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
             </div>
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     );
   }

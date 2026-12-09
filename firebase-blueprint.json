@@ -44,6 +44,7 @@
         "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "studentRollNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "studentClass": { "type": "string", "maxLength": 120 },
         "studentEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
         "testId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -66,13 +67,19 @@
     },
     "StudentProfile": {
       "title": "StudentProfile",
-      "description": "Locked student identity record storing full name and BSIT roll number.",
+      "description": "Student identity record storing full name, class, roll number, student ID, status, and optional credential hash.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "rollNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "className": { "type": "string", "maxLength": 120 },
+        "studentId": { "type": "string", "maxLength": 64 },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "managedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "number" },
         "updatedAt": { "type": "number" }
       },
       "required": ["uid", "email", "name", "rollNo", "updatedAt"]
@@ -152,7 +159,11 @@
     },
     "/student_profiles/{profileId}": {
       "schema": { "$ref": "#/entities/StudentProfile" },
-      "description": "Student identity profiles keyed by authenticated UID."
+      "description": "Student identity profiles keyed by authenticated UID or admin-managed record ID."
+    },
+    "/student_directory/{email}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Email-keyed student directory overrides managed by Admin Console."
     },
     "/nims_config/{configId}": {
       "schema": { "$ref": "#/entities/PowerAdminConfig" },

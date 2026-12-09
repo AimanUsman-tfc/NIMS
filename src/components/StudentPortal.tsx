@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
-  GraduationCap,
   AlertTriangle,
   CheckCircle2,
   XCircle,
@@ -50,6 +50,8 @@ interface StudentPortalProps {
   setStudentName: (val: string) => void;
   studentRollNo: string;
   setStudentRollNo: (val: string) => void;
+  studentClass: string;
+  setStudentClass: (val: string) => void;
   enteredTestId: string;
   setEnteredTestId: (val: string) => void;
   enteredTestPassword: string;
@@ -101,6 +103,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   setStudentName,
   studentRollNo,
   setStudentRollNo,
+  studentClass,
+  setStudentClass,
   enteredTestId,
   setEnteredTestId,
   enteredTestPassword,
@@ -135,14 +139,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     'BSIT-OOP-01': 'NIMS#OOP2026'
   };
 
-  if (studentStep === 'login') {
+  const renderStep = () => {
+    if (studentStep === 'login') {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
         {/* Left Column: Portal Overview & Assessment Specifications */}
         <div className="lg:col-span-7 space-y-8 pt-2">
           <div>
             <p className="text-xs font-semibold tracking-wider uppercase text-indigo-700 mb-3">
-              NIMS Institute · BSIT Examination System
+              NIMS Exam Portal · Online Examination System
             </p>
             <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15] text-balance max-w-2xl">
               Proctored online assessments with randomized exam pools and instant scoring.
@@ -337,12 +342,18 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             <form onSubmit={handleStudentEmailAuth} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                  Student Email ID
+                  {studentAuthMode === 'signin'
+                    ? 'Student Email, Roll No, or Student ID'
+                    : 'Student Email ID'}
                 </label>
                 <input
-                  type="email"
+                  type={studentAuthMode === 'signin' ? 'text' : 'email'}
                   required
-                  placeholder="student@nims.edu"
+                  placeholder={
+                    studentAuthMode === 'signin'
+                      ? 'student@gmail.com or BSIT-2026-042'
+                      : 'student@nims.edu'
+                  }
                   value={studentEmail}
                   onChange={(e) => setStudentEmail(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
@@ -485,6 +496,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     <span className="font-mono text-indigo-700 tabular-nums">
                       Roll No: {studentRollNo}
                     </span>
+                    {studentClass && (
+                      <>
+                        <span className="text-slate-400 font-normal mx-1">·</span>
+                        <span className="text-slate-700 font-medium">{studentClass}</span>
+                      </>
+                    )}
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
@@ -493,7 +510,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 </span>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1.5">
                     Full Name (One-Time Setup)
@@ -510,7 +527,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                    BSIT Roll Number / ID
+                    Roll Number / ID
                   </label>
                   <input
                     type="text"
@@ -519,6 +536,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     value={studentRollNo}
                     onChange={(e) => setStudentRollNo(e.target.value)}
                     className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none uppercase font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    Class / Program
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. BSIT 6th"
+                    value={studentClass}
+                    onChange={(e) => setStudentClass(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
                   />
                 </div>
               </div>
@@ -788,44 +818,54 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </div>
           </div>
 
-          <div className="mb-6">
-            <p className="text-xs font-semibold text-indigo-700 mb-2">
-              Question {currentQuestionIdx + 1}
-            </p>
-            <h3 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
-              {currentQ.question}
-            </h3>
-          </div>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={currentQuestionIdx}
+              initial={{ opacity: 0, x: 12 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -12 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <div className="mb-6">
+                <p className="text-xs font-semibold text-indigo-700 mb-2">
+                  Question {currentQuestionIdx + 1}
+                </p>
+                <h3 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
+                  {currentQ.question}
+                </h3>
+              </div>
 
-          <div className="space-y-3">
-            {currentQ.shuffledOptions.map((optionText, idx) => {
-              const isSelected = selectedOptionIdx === idx;
+              <div className="space-y-3">
+                {currentQ.shuffledOptions.map((optionText, idx) => {
+                  const isSelected = selectedOptionIdx === idx;
 
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setSelectedOptionIdx(idx)}
-                  className={`w-full text-left p-4 rounded-lg border transition-colors flex items-center gap-3.5 ${
-                    isSelected
-                      ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950'
-                      : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800'
-                  }`}
-                >
-                  <span
-                    className={`w-8 h-8 rounded-md flex items-center justify-center font-mono font-bold text-sm shrink-0 ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {optionLetters[idx]}
-                  </span>
-                  <span className="font-medium text-sm sm:text-base">{optionText}</span>
-                </button>
-              );
-            })}
-          </div>
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setSelectedOptionIdx(idx)}
+                      className={`w-full text-left p-4 rounded-lg border transition-colors flex items-center gap-3.5 ${
+                        isSelected
+                          ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950'
+                          : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-md flex items-center justify-center font-mono font-bold text-sm shrink-0 ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {optionLetters[idx]}
+                      </span>
+                      <span className="font-medium text-sm sm:text-base">{optionText}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </AnimatePresence>
 
           <div className="mt-8 pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <button
@@ -908,6 +948,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               <span className="text-slate-500 block text-xs">Roll Number</span>
               <span className="font-semibold font-mono text-indigo-700">
                 {activeResult.studentRollNo}
+                {activeResult.studentClass ? (
+                  <span className="font-sans text-slate-600 font-normal">
+                    {' '}· {activeResult.studentClass}
+                  </span>
+                ) : null}
               </span>
             </div>
             <div>
@@ -1019,5 +1064,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     );
   }
 
-  return null;
+    return null;
+  };
+
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={studentStep}
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -8 }}
+        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      >
+        {renderStep()}
+      </motion.div>
+    </AnimatePresence>
+  );
 };

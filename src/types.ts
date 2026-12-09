@@ -43,6 +43,7 @@ export interface ExamResult {
   studentUid?: string;
   studentName: string;
   studentRollNo: string;
+  studentClass?: string;
   studentEmail: string;
   testId: string;
   topic: string;
@@ -68,6 +69,12 @@ export interface StudentProfile {
   email: string;
   name: string;
   rollNo: string;
+  className?: string;
+  studentId?: string;
+  passwordHash?: string;
+  status?: 'active' | 'suspended';
+  managedByUid?: string;
+  createdAt?: number;
   updatedAt: number;
 }
 
@@ -121,7 +128,7 @@ export type ViewMode =
   | 'adminDashboard';
 export type StudentStep = 'login' | 'registration' | 'cooldown' | 'testing' | 'result';
 export type StudentAuthMode = 'signin' | 'signup' | 'forgot';
-export type AdminTab = 'results' | 'rooms' | 'questions' | 'admins';
+export type AdminTab = 'results' | 'rooms' | 'questions' | 'students' | 'admins';
 export type TeacherTab = 'results' | 'rooms' | 'questions';
 export type ToastType = 'info' | 'success' | 'warning' | 'error';
 

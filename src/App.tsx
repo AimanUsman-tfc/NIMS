@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -21,7 +22,6 @@ import {
   where
 } from 'firebase/firestore';
 import {
-  GraduationCap,
   ShieldCheck,
   Clock,
   AlertTriangle,
@@ -73,6 +73,8 @@ export default function App() {
   const [testRooms, setTestRooms] = useState<TestRoom[]>(INITIAL_TEST_ROOMS);
   const [submissions, setSubmissions] = useState<ExamResult[]>([]);
   const [studentProfiles, setStudentProfiles] = useState<Record<string, StudentProfile>>({});
+  const [studentProfilesDocs, setStudentProfilesDocs] = useState<StudentProfile[]>([]);
+  const [studentDirectoryDocs, setStudentDirectoryDocs] = useState<StudentProfile[]>([]);
 
   // Role-Based Admin Config State
   const [powerAdminConfig, setPowerAdminConfig] = useState<PowerAdminConfig | null>(null);
@@ -91,10 +93,12 @@ export default function App() {
   const [studentPasswordInput, setStudentPasswordInput] = useState('');
   const [isAuthenticatingStudent, setIsAuthenticatingStudent] = useState(false);
   const [isProfileSavedForEmail, setIsProfileSavedForEmail] = useState(false);
+  const [isStudentSuspended, setIsStudentSuspended] = useState(false);
   const [resetEmailSentTo, setResetEmailSentTo] = useState('');
 
   const [studentName, setStudentName] = useState('');
   const [studentRollNo, setStudentRollNo] = useState('');
+  const [studentClass, setStudentClass] = useState('');
   const [enteredTestId, setEnteredTestId] = useState('');
   const [enteredTestPassword, setEnteredTestPassword] = useState('');
   const [activeRoom, setActiveRoom] = useState<TestRoom | null>(null);
@@ -128,6 +132,7 @@ export default function App() {
     studentEmail: string;
     studentName: string;
     studentRollNo: string;
+    studentClass: string;
     activeRoom: TestRoom | null;
     testQuestions: ShuffledQuestion[];
     userAnswers: number[];
@@ -138,6 +143,7 @@ export default function App() {
     studentEmail: '',
     studentName: '',
     studentRollNo: '',
+    studentClass: '',
     activeRoom: null,
     testQuestions: [],
     userAnswers: [],
@@ -179,6 +185,18 @@ export default function App() {
   const [resetSubNewPass, setResetSubNewPass] = useState('');
   const [powerNewPassInput, setPowerNewPassInput] = useState('');
   const [powerNewRecoveryKeyInput, setPowerNewRecoveryKeyInput] = useState('');
+
+  // Power Admin: Manage Student Accounts
+  const [editingStudentProfile, setEditingStudentProfile] = useState<StudentProfile | null>(null);
+  const [stuNameInput, setStuNameInput] = useState('');
+  const [stuClassInput, setStuClassInput] = useState('');
+  const [stuRollNoInput, setStuRollNoInput] = useState('');
+  const [stuIdInput, setStuIdInput] = useState('');
+  const [stuEmailInput, setStuEmailInput] = useState('');
+  const [stuPassInput, setStuPassInput] = useState('');
+  const [stuStatusInput, setStuStatusInput] = useState<'active' | 'suspended'>('active');
+  const [studentSearchQuery, setStudentSearchQuery] = useState('');
+  const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<string | null>(null);
 
   // Admin: Create Test Room Form
   const [newRoomId, setNewRoomId] = useState('');
@@ -363,19 +381,29 @@ export default function App() {
     );
 
     // Sync Own Student Profile
+    const ownEmailLower = (user.email || '').trim().toLowerCase();
     const unsubOwnProfile = onSnapshot(
       doc(db, 'student_profiles', user.uid),
       (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data() as StudentProfile;
-          const key = (data.email || '').trim().toLowerCase();
+          const key = (data.email || ownEmailLower || '').trim().toLowerCase();
           if (key) {
-            setStudentProfiles((prev) => ({
-              ...prev,
-              [key]: { id: docSnap.id, ...data }
-            }));
-            setStudentName(data.name);
-            setStudentRollNo(data.rollNo);
+            setStudentProfiles((prev) => {
+              const existing = prev[key];
+              if (existing && (existing.updatedAt || 0) > (data.updatedAt || 0)) {
+                return prev;
+              }
+              return { ...prev, [key]: { id: docSnap.id, ...data } };
+            });
+          }
+          if (data.status === 'suspended') {
+            setIsStudentSuspended(true);
+          }
+          setStudentName((prev) => data.name || prev);
+          setStudentRollNo((prev) => data.rollNo || prev);
+          setStudentClass((prev) => data.className || prev);
+          if (data.name && data.rollNo) {
             setIsProfileSavedForEmail(true);
           }
         }
@@ -383,8 +411,47 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.GET, `student_profiles/${user.uid}`)
     );
 
+    // Sync Admin-managed student directory entry for current verified student email
+    let unsubOwnDirectory: (() => void) | undefined;
+    if (user.emailVerified && ownEmailLower) {
+      unsubOwnDirectory = onSnapshot(
+        doc(db, 'student_directory', ownEmailLower),
+        (dirSnap) => {
+          if (dirSnap.exists()) {
+            const dirData = dirSnap.data() as StudentProfile;
+            setStudentProfiles((prev) => ({
+              ...prev,
+              [ownEmailLower]: { id: dirSnap.id, ...dirData }
+            }));
+            if (dirData.status === 'suspended') {
+              setIsStudentSuspended(true);
+              setFormError(
+                `Your student account has been suspended by Admin (${ADMIN_CONSOLE_EMAIL}).`
+              );
+              setStudentStep((prev) => (prev === 'registration' ? 'login' : prev));
+            } else {
+              setIsStudentSuspended(false);
+            }
+            setStudentName(dirData.name || '');
+            setStudentRollNo(dirData.rollNo || '');
+            setStudentClass(dirData.className || '');
+            if (dirData.name && dirData.rollNo) {
+              setIsProfileSavedForEmail(true);
+            }
+          } else {
+            setIsStudentSuspended(false);
+          }
+        },
+        () => {
+          // Ignore directory read errors for non-verified/guest sessions
+        }
+      );
+    }
+
     let unsubPower: (() => void) | undefined;
     let unsubFaculty: (() => void) | undefined;
+    let unsubAllStudentProfiles: (() => void) | undefined;
+    let unsubStudentDirectory: (() => void) | undefined;
 
     if (isPowerFirebaseAdmin) {
       unsubPower = onSnapshot(
@@ -412,6 +479,30 @@ export default function App() {
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'faculty_admins')
       );
+
+      unsubAllStudentProfiles = onSnapshot(
+        collection(db, 'student_profiles'),
+        (snapshot) => {
+          const list = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<StudentProfile, 'id'>)
+          }));
+          setStudentProfilesDocs(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'student_profiles')
+      );
+
+      unsubStudentDirectory = onSnapshot(
+        collection(db, 'student_directory'),
+        (snapshot) => {
+          const list = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<StudentProfile, 'id'>)
+          }));
+          setStudentDirectoryDocs(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'student_directory')
+      );
     }
 
     return () => {
@@ -419,10 +510,63 @@ export default function App() {
       unsubQuestions();
       unsubResults();
       unsubOwnProfile();
+      unsubOwnDirectory?.();
       unsubPower?.();
       unsubFaculty?.();
+      unsubAllStudentProfiles?.();
+      unsubStudentDirectory?.();
     };
   }, [authReady, user, isFirebaseAdmin, isPowerFirebaseAdmin]);
+
+  const studentDirectoryList = useMemo(() => {
+    const mergedMap = new Map<string, StudentProfile>();
+    const allItems = [...studentProfilesDocs, ...studentDirectoryDocs];
+
+    for (const item of allItems) {
+      const key = (item.email || item.id || '').trim().toLowerCase();
+      if (!key) continue;
+      const existing = mergedMap.get(key);
+      if (!existing) {
+        mergedMap.set(key, item);
+      } else {
+        const useItem = (item.updatedAt || 0) >= (existing.updatedAt || 0);
+        const preferredUid =
+          item.uid && item.uid !== 'pending' && item.uid !== 'guest-preview'
+            ? item.uid
+            : existing.uid;
+        const preferredId =
+          item.id && !item.id.includes('@')
+            ? item.id
+            : existing.id && !existing.id.includes('@')
+            ? existing.id
+            : item.id || existing.id;
+        mergedMap.set(key, {
+          ...(useItem ? existing : item),
+          ...(useItem ? item : existing),
+          id: preferredId,
+          uid: preferredUid || 'pending'
+        });
+      }
+    }
+
+    const list = Array.from(mergedMap.values());
+    list.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    return list;
+  }, [studentProfilesDocs, studentDirectoryDocs]);
+
+  useEffect(() => {
+    if (studentDirectoryList.length === 0) return;
+    setStudentProfiles((prev) => {
+      const next = { ...prev };
+      for (const s of studentDirectoryList) {
+        const key = (s.email || '').trim().toLowerCase();
+        if (key) {
+          next[key] = s;
+        }
+      }
+      return next;
+    });
+  }, [studentDirectoryList]);
 
   const getFacultyKey = (faculty: FacultyAdmin) =>
     (faculty.identifier || faculty.name || '').trim().toLowerCase();
@@ -498,6 +642,7 @@ export default function App() {
       studentEmail,
       studentName,
       studentRollNo,
+      studentClass,
       activeRoom,
       testQuestions,
       userAnswers,
@@ -512,6 +657,7 @@ export default function App() {
     studentEmail,
     studentName,
     studentRollNo,
+    studentClass,
     activeRoom,
     testQuestions,
     userAnswers,
@@ -575,6 +721,7 @@ export default function App() {
         studentUid: user?.uid || 'guest-preview',
         studentName: state.studentName,
         studentRollNo: state.studentRollNo,
+        ...(state.studentClass ? { studentClass: state.studentClass } : {}),
         studentEmail: state.studentEmail,
         testId: state.activeRoom?.testId || 'N/A',
         topic: state.activeRoom?.topic || 'General',
@@ -730,7 +877,9 @@ export default function App() {
 
   const syncStudentSessionProfile = useCallback(
     (emailKey: string) => {
-      const existingProfile = studentProfiles[emailKey];
+      const existingProfile =
+        studentProfiles[emailKey] ||
+        studentDirectoryList.find((s) => (s.email || '').trim().toLowerCase() === emailKey);
       const priorSub = submissions.find(
         (sub) => (sub.studentEmail || '').trim().toLowerCase() === emailKey
       );
@@ -742,18 +891,20 @@ export default function App() {
       )
         .trim()
         .toUpperCase();
+      const savedClass = (existingProfile?.className || priorSub?.studentClass || '').trim();
 
-      if (savedName && savedRoll) {
-        setStudentName(savedName);
-        setStudentRollNo(savedRoll);
-        setIsProfileSavedForEmail(true);
+      if (existingProfile?.status === 'suspended') {
+        setIsStudentSuspended(true);
       } else {
-        setStudentName(savedName);
-        setStudentRollNo(savedRoll);
-        setIsProfileSavedForEmail(false);
+        setIsStudentSuspended(false);
       }
+
+      setStudentName(savedName);
+      setStudentRollNo(savedRoll);
+      setStudentClass(savedClass);
+      setIsProfileSavedForEmail(Boolean(savedName && savedRoll));
     },
-    [studentProfiles, submissions]
+    [studentProfiles, studentDirectoryList, submissions]
   );
 
   // ==========================================
@@ -765,11 +916,42 @@ export default function App() {
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const emailLower = (result.user.email || '').trim().toLowerCase();
-      setStudentEmail(emailLower);
-      if (result.user.displayName && !studentName) {
-        setStudentName(result.user.displayName);
+
+      // Check admin-managed directory immediately for suspension or pre-filled student profile
+      let dirProfile: StudentProfile | null = null;
+      if (result.user.emailVerified && emailLower) {
+        try {
+          const dirSnap = await getDoc(doc(db, 'student_directory', emailLower));
+          if (dirSnap.exists()) {
+            dirProfile = { id: dirSnap.id, ...(dirSnap.data() as Omit<StudentProfile, 'id'>) };
+            setStudentProfiles((prev) => ({ ...prev, [emailLower]: dirProfile! }));
+          }
+        } catch {
+          // Non-directory student
+        }
       }
-      syncStudentSessionProfile(emailLower);
+
+      if (dirProfile?.status === 'suspended') {
+        setIsStudentSuspended(true);
+        setFormError(
+          `Your student account (${emailLower}) has been suspended by Admin (${ADMIN_CONSOLE_EMAIL}).`
+        );
+        return;
+      }
+
+      setIsStudentSuspended(false);
+      setStudentEmail(emailLower);
+      if (dirProfile) {
+        setStudentName(dirProfile.name || result.user.displayName || '');
+        setStudentRollNo(dirProfile.rollNo || '');
+        setStudentClass(dirProfile.className || '');
+        setIsProfileSavedForEmail(Boolean(dirProfile.name && dirProfile.rollNo));
+      } else {
+        if (result.user.displayName && !studentName) {
+          setStudentName(result.user.displayName);
+        }
+        syncStudentSessionProfile(emailLower);
+      }
       setStudentStep('registration');
       showToast('Signed in with Google and synced to NIMS Cloud.', 'success');
     } catch (err: unknown) {
@@ -790,24 +972,55 @@ export default function App() {
     }
   };
 
-  const handleContinueExistingStudentSession = () => {
+  const handleContinueExistingStudentSession = async () => {
     if (!user) return;
     setFormError('');
     const emailLower = (user.email || '').trim().toLowerCase();
-    setStudentEmail(emailLower);
-    if (user.displayName && !studentName) {
-      setStudentName(user.displayName);
+
+    let dirProfile: StudentProfile | null = null;
+    if (user.emailVerified && emailLower) {
+      try {
+        const dirSnap = await getDoc(doc(db, 'student_directory', emailLower));
+        if (dirSnap.exists()) {
+          dirProfile = { id: dirSnap.id, ...(dirSnap.data() as Omit<StudentProfile, 'id'>) };
+          setStudentProfiles((prev) => ({ ...prev, [emailLower]: dirProfile! }));
+        }
+      } catch {
+        // Ignore if not in directory
+      }
     }
-    syncStudentSessionProfile(emailLower);
+
+    if (dirProfile?.status === 'suspended' || isStudentSuspended) {
+      setIsStudentSuspended(true);
+      setFormError(
+        `Your student account (${emailLower}) has been suspended by Admin (${ADMIN_CONSOLE_EMAIL}).`
+      );
+      return;
+    }
+
+    setStudentEmail(emailLower);
+    if (dirProfile) {
+      setStudentName(dirProfile.name || user.displayName || '');
+      setStudentRollNo(dirProfile.rollNo || '');
+      setStudentClass(dirProfile.className || '');
+      setIsProfileSavedForEmail(Boolean(dirProfile.name && dirProfile.rollNo));
+    } else {
+      if (user.displayName && !studentName) {
+        setStudentName(user.displayName);
+      }
+      syncStudentSessionProfile(emailLower);
+    }
     setStudentStep('registration');
   };
 
   const handleQuickDemoSignIn = () => {
     setFormError('');
     const demoEmail = 'student.demo@nims.edu';
+    setIsStudentSuspended(false);
     setStudentEmail(demoEmail);
     setStudentName('Ayesha Khan');
     setStudentRollNo('BSIT-2026-014');
+    setStudentClass('BSIT 6th Semester');
     setIsProfileSavedForEmail(false);
     setStudentStep('registration');
     showToast('Entered Guest Student Preview Mode (Local Sandbox only).', 'info');
@@ -850,11 +1063,11 @@ export default function App() {
     e.preventDefault();
     setFormError('');
     setResetEmailSentTo('');
-    const cleanEmail = studentEmail.trim().toLowerCase();
+    const cleanInput = studentEmail.trim().toLowerCase();
     const cleanPass = studentPasswordInput.trim();
 
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setFormError('Please enter a valid Student Email ID.');
+    if (!cleanInput) {
+      setFormError('Please enter your Student Email, Roll No, or Student ID.');
       return;
     }
     if (cleanPass.length < 4) {
@@ -862,18 +1075,78 @@ export default function App() {
       return;
     }
 
+    // Check Admin-managed student accounts (match by Email, Student ID, or Roll No)
+    const allKnownStudents = [
+      ...studentDirectoryList,
+      ...Object.values(studentProfiles)
+    ];
+    const matchedManagedStudent = allKnownStudents.find(
+      (s) =>
+        (s.email || '').trim().toLowerCase() === cleanInput ||
+        (s.studentId || '').trim().toLowerCase() === cleanInput ||
+        (s.rollNo || '').trim().toLowerCase() === cleanInput
+    );
+
+    if (matchedManagedStudent?.status === 'suspended') {
+      setIsStudentSuspended(true);
+      setFormError(
+        `Your student account has been suspended by Admin (${ADMIN_CONSOLE_EMAIL}).`
+      );
+      return;
+    }
+
+    if (studentAuthMode === 'signin' && matchedManagedStudent?.passwordHash) {
+      const passHash = await sha256Hex(cleanPass);
+      if (passHash !== matchedManagedStudent.passwordHash) {
+        setFormError('Invalid Email / Student ID or Password.');
+        return;
+      }
+
+      setIsAuthenticatingStudent(true);
+      try {
+        if (matchedManagedStudent.email?.includes('@')) {
+          try {
+            await signInWithEmailAndPassword(auth, matchedManagedStudent.email, cleanPass);
+          } catch {
+            // Allow Admin-assigned credential session even if Email/Password provider is disabled or password was overridden by Admin
+          }
+        }
+        setIsStudentSuspended(false);
+        setStudentEmail(matchedManagedStudent.email || cleanInput);
+        setStudentName(matchedManagedStudent.name || '');
+        setStudentRollNo((matchedManagedStudent.rollNo || '').toUpperCase());
+        setStudentClass(matchedManagedStudent.className || '');
+        setIsProfileSavedForEmail(Boolean(matchedManagedStudent.name && matchedManagedStudent.rollNo));
+        setStudentPasswordInput('');
+        setStudentStep('registration');
+        showToast(`Welcome, ${matchedManagedStudent.name}.`, 'success');
+      } finally {
+        setIsAuthenticatingStudent(false);
+      }
+      return;
+    }
+
+    if (!cleanInput.includes('@')) {
+      setFormError(
+        studentAuthMode === 'signup'
+          ? 'Please enter a valid Student Email ID to register.'
+          : 'No local student record matched that ID/Roll No. Enter your full Student Email ID or use Google Sign-In.'
+      );
+      return;
+    }
+
     setIsAuthenticatingStudent(true);
     try {
       if (studentAuthMode === 'signup') {
-        await createUserWithEmailAndPassword(auth, cleanEmail, cleanPass);
+        await createUserWithEmailAndPassword(auth, cleanInput, cleanPass);
         showToast('Student account created successfully.', 'success');
       } else {
-        await signInWithEmailAndPassword(auth, cleanEmail, cleanPass);
+        await signInWithEmailAndPassword(auth, cleanInput, cleanPass);
         showToast('Signed in to NIMS Student Portal.', 'success');
       }
-      setStudentEmail(cleanEmail);
+      setStudentEmail(cleanInput);
       setStudentPasswordInput('');
-      syncStudentSessionProfile(cleanEmail);
+      syncStudentSessionProfile(cleanInput);
       setStudentStep('registration');
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -909,10 +1182,19 @@ export default function App() {
     setFormError('');
 
     const emailKey = studentEmail.trim().toLowerCase();
-    const existingProfile = studentProfiles[emailKey];
+    const existingProfile =
+      studentProfiles[emailKey] ||
+      studentDirectoryList.find((s) => (s.email || '').trim().toLowerCase() === emailKey);
     const priorSub = submissions.find(
       (sub) => (sub.studentEmail || '').trim().toLowerCase() === emailKey
     );
+
+    if (isStudentSuspended || existingProfile?.status === 'suspended') {
+      setFormError(
+        `Your student account has been suspended by Admin (${ADMIN_CONSOLE_EMAIL}).`
+      );
+      return;
+    }
 
     const cleanName = (
       isProfileSavedForEmail
@@ -926,6 +1208,11 @@ export default function App() {
     )
       .trim()
       .toUpperCase();
+    const cleanClass = (
+      isProfileSavedForEmail
+        ? existingProfile?.className || priorSub?.studentClass || studentClass
+        : studentClass
+    ).trim();
     const cleanTestId = enteredTestId.trim().toUpperCase();
     const cleanTestPass = enteredTestPassword.trim();
 
@@ -992,15 +1279,17 @@ export default function App() {
           email: emailKey,
           name: cleanName,
           rollNo: cleanRoll,
+          ...(cleanClass ? { className: cleanClass } : {}),
           updatedAt: Date.now()
         };
         setStudentProfiles((prev) => ({ ...prev, [emailKey]: profilePayload }));
         setStudentName(cleanName);
         setStudentRollNo(cleanRoll);
+        setStudentClass(cleanClass);
         setIsProfileSavedForEmail(true);
         if (user) {
           try {
-            await setDoc(doc(db, 'student_profiles', user.uid), profilePayload);
+            await setDoc(doc(db, 'student_profiles', user.uid), profilePayload, { merge: true });
           } catch (err) {
             handleFirestoreError(err, OperationType.WRITE, `student_profiles/${user.uid}`);
           }
@@ -1863,6 +2152,264 @@ export default function App() {
   };
 
   // ==========================================
+  // 5B. POWER ADMIN: STUDENT ACCOUNT MANAGEMENT
+  // ==========================================
+  const handleEditStudentClick = (student: StudentProfile) => {
+    setEditingStudentProfile(student);
+    setStuNameInput(student.name || '');
+    setStuClassInput(student.className || '');
+    setStuRollNoInput(student.rollNo || '');
+    setStuIdInput(student.studentId || '');
+    setStuEmailInput(student.email || '');
+    setStuPassInput('');
+    setStuStatusInput(student.status === 'suspended' ? 'suspended' : 'active');
+    setConfirmDeleteStudentId(null);
+  };
+
+  const handleCancelEditStudent = () => {
+    setEditingStudentProfile(null);
+    setStuNameInput('');
+    setStuClassInput('');
+    setStuRollNoInput('');
+    setStuIdInput('');
+    setStuEmailInput('');
+    setStuPassInput('');
+    setStuStatusInput('active');
+  };
+
+  const handleSaveStudentAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loggedInAdmin?.role !== 'power') return;
+
+    const cleanName = stuNameInput.trim().slice(0, 120);
+    const cleanClass = stuClassInput.trim().slice(0, 120);
+    const cleanRoll = stuRollNoInput.trim().toUpperCase().slice(0, 64);
+    const cleanStudentId = stuIdInput.trim().toUpperCase().slice(0, 64);
+    const cleanEmail = stuEmailInput.trim().toLowerCase().slice(0, 160);
+    const cleanPass = stuPassInput.trim();
+
+    if (!cleanName || !cleanRoll || !cleanEmail || !cleanEmail.includes('@') || cleanEmail.length < 3) {
+      showToast('Enter Student Name, Roll No, and a valid Email ID.', 'error');
+      return;
+    }
+
+    if (cleanPass && cleanPass.length < 4) {
+      showToast('Student Password must be at least 4 characters (or leave blank).', 'error');
+      return;
+    }
+
+    const oldEmail = (editingStudentProfile?.email || '').trim().toLowerCase();
+    const emailConflict = studentDirectoryList.find(
+      (s) =>
+        (s.email || '').trim().toLowerCase() === cleanEmail &&
+        (!editingStudentProfile || (s.email || '').trim().toLowerCase() !== oldEmail)
+    );
+    if (emailConflict) {
+      showToast(`A student account with email "${cleanEmail}" already exists.`, 'error');
+      return;
+    }
+
+    const nowTs = Date.now();
+    const nextPasswordHash = cleanPass
+      ? await sha256Hex(cleanPass)
+      : editingStudentProfile?.passwordHash || '';
+
+    const matchingProfileDoc = editingStudentProfile
+      ? studentProfilesDocs.find(
+          (p) =>
+            p.id === editingStudentProfile.id ||
+            (oldEmail && (p.email || '').trim().toLowerCase() === oldEmail)
+        )
+      : null;
+
+    const targetProfileDocId =
+      matchingProfileDoc?.id ||
+      (editingStudentProfile?.id && !editingStudentProfile.id.includes('@')
+        ? editingStudentProfile.id
+        : editingStudentProfile?.uid &&
+          editingStudentProfile.uid !== 'pending' &&
+          editingStudentProfile.uid !== 'guest-preview'
+        ? editingStudentProfile.uid
+        : `stu-${nowTs}`);
+
+    const existingUid =
+      matchingProfileDoc?.uid || editingStudentProfile?.uid || 'pending';
+
+    const payload: Omit<StudentProfile, 'id'> = {
+      uid: existingUid && existingUid !== 'guest-preview' ? existingUid : 'pending',
+      email: cleanEmail,
+      name: cleanName,
+      rollNo: cleanRoll,
+      ...(cleanClass ? { className: cleanClass } : {}),
+      ...(cleanStudentId ? { studentId: cleanStudentId } : {}),
+      ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
+      status: stuStatusInput,
+      managedByUid: user?.uid || 'local-power-admin',
+      createdAt: editingStudentProfile?.createdAt || nowTs,
+      updatedAt: nowTs
+    };
+
+    if (user && isPowerFirebaseAdmin) {
+      try {
+        await setDoc(doc(db, 'student_profiles', targetProfileDocId), payload);
+        if (oldEmail && oldEmail !== cleanEmail) {
+          await deleteDoc(doc(db, 'student_directory', oldEmail));
+        }
+        await setDoc(doc(db, 'student_directory', cleanEmail), payload);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `student_directory/${cleanEmail}`);
+        return;
+      }
+    } else {
+      const savedEntry: StudentProfile = { id: targetProfileDocId, ...payload };
+      setStudentProfilesDocs((prev) => {
+        const filtered = prev.filter(
+          (p) =>
+            p.id !== targetProfileDocId &&
+            (!oldEmail || (p.email || '').trim().toLowerCase() !== oldEmail)
+        );
+        return [savedEntry, ...filtered];
+      });
+      setStudentDirectoryDocs((prev) => {
+        const filtered = prev.filter((p) => {
+          const em = (p.email || '').trim().toLowerCase();
+          return em !== cleanEmail && (!oldEmail || em !== oldEmail);
+        });
+        return [{ id: cleanEmail, ...payload }, ...filtered];
+      });
+    }
+
+    handleCancelEditStudent();
+    showToast(
+      editingStudentProfile
+        ? `Updated student account for ${cleanName} (${cleanRoll}).`
+        : `Created student account for ${cleanName} (${cleanRoll}).`,
+      'success'
+    );
+  };
+
+  const handleToggleStudentStatus = async (student: StudentProfile) => {
+    if (loggedInAdmin?.role !== 'power') return;
+    const nextStatus: 'active' | 'suspended' =
+      student.status === 'suspended' ? 'active' : 'suspended';
+    const emailLower = (student.email || '').trim().toLowerCase();
+    const nowTs = Date.now();
+
+    const payload: Omit<StudentProfile, 'id'> = {
+      uid:
+        student.uid && student.uid !== 'guest-preview'
+          ? student.uid
+          : 'pending',
+      email: emailLower,
+      name: student.name,
+      rollNo: student.rollNo,
+      ...(student.className ? { className: student.className } : {}),
+      ...(student.studentId ? { studentId: student.studentId } : {}),
+      ...(student.passwordHash ? { passwordHash: student.passwordHash } : {}),
+      status: nextStatus,
+      managedByUid: user?.uid || 'local-power-admin',
+      createdAt: student.createdAt || nowTs,
+      updatedAt: nowTs
+    };
+
+    if (user && isPowerFirebaseAdmin) {
+      try {
+        const matchingProfiles = studentProfilesDocs.filter(
+          (p) =>
+            p.id === student.id ||
+            (emailLower && (p.email || '').trim().toLowerCase() === emailLower)
+        );
+        if (matchingProfiles.length > 0) {
+          for (const p of matchingProfiles) {
+            await setDoc(doc(db, 'student_profiles', p.id!), payload);
+          }
+        } else if (student.id && !student.id.includes('@')) {
+          await setDoc(doc(db, 'student_profiles', student.id), payload);
+        }
+        if (emailLower) {
+          await setDoc(doc(db, 'student_directory', emailLower), payload);
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `student_directory/${emailLower}`);
+        return;
+      }
+    } else {
+      setStudentProfilesDocs((prev) =>
+        prev.map((p) =>
+          p.id === student.id || (p.email || '').trim().toLowerCase() === emailLower
+            ? { ...p, ...payload }
+            : p
+        )
+      );
+      setStudentDirectoryDocs((prev) =>
+        prev.map((p) =>
+          (p.email || '').trim().toLowerCase() === emailLower ? { ...p, ...payload } : p
+        )
+      );
+    }
+
+    showToast(
+      nextStatus === 'suspended'
+        ? `Suspended student ${student.name}.`
+        : `Activated student ${student.name}.`,
+      'info'
+    );
+  };
+
+  const handleDeleteStudentAccount = async (student: StudentProfile) => {
+    if (loggedInAdmin?.role !== 'power') return;
+    const emailLower = (student.email || '').trim().toLowerCase();
+
+    if (user && isPowerFirebaseAdmin) {
+      try {
+        const matchingProfiles = studentProfilesDocs.filter(
+          (p) =>
+            p.id === student.id ||
+            (emailLower && (p.email || '').trim().toLowerCase() === emailLower)
+        );
+        for (const p of matchingProfiles) {
+          if (p.id) {
+            await deleteDoc(doc(db, 'student_profiles', p.id));
+          }
+        }
+        if (student.id && !student.id.includes('@') && !matchingProfiles.some((p) => p.id === student.id)) {
+          await deleteDoc(doc(db, 'student_profiles', student.id));
+        }
+        if (emailLower) {
+          await deleteDoc(doc(db, 'student_directory', emailLower));
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `student_directory/${emailLower}`);
+        return;
+      }
+    } else {
+      setStudentProfilesDocs((prev) =>
+        prev.filter(
+          (p) =>
+            p.id !== student.id &&
+            (!emailLower || (p.email || '').trim().toLowerCase() !== emailLower)
+        )
+      );
+      setStudentDirectoryDocs((prev) =>
+        prev.filter((p) => (p.email || '').trim().toLowerCase() !== emailLower)
+      );
+    }
+
+    if (emailLower) {
+      setStudentProfiles((prev) => {
+        const copy = { ...prev };
+        delete copy[emailLower];
+        return copy;
+      });
+    }
+    if (editingStudentProfile && (editingStudentProfile.id === student.id || (editingStudentProfile.email || '').toLowerCase() === emailLower)) {
+      handleCancelEditStudent();
+    }
+    setConfirmDeleteStudentId(null);
+    showToast(`Deleted student account for ${student.name}.`, 'info');
+  };
+
+  // ==========================================
   // 6. TEST ROOMS, QUESTION BANK & CSV EXPORT
   // ==========================================
   const handleDeleteQuestion = async (qId: string) => {
@@ -2150,6 +2697,7 @@ export default function App() {
     const headers = [
       'Student Name',
       'Roll Number',
+      'Class',
       'Email ID',
       'Test ID',
       'Topic',
@@ -2167,6 +2715,7 @@ export default function App() {
     const rows = filteredSubmissions.map((sub) => [
       `"${sub.studentName}"`,
       `"${sub.studentRollNo}"`,
+      `"${sub.studentClass || ''}"`,
       `"${sub.studentEmail}"`,
       `"${sub.testId || 'N/A'}"`,
       `"${sub.topic}"`,
@@ -2199,112 +2748,162 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
-      {/* TOAST NOTIFICATION */}
-      {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm w-full px-4">
-          <div
-            className={`px-4 py-3 rounded-lg shadow-lg border text-sm font-medium ${
-              toastMessage.type === 'error'
-                ? 'bg-rose-900 text-white border-rose-700'
-                : toastMessage.type === 'success'
-                ? 'bg-emerald-900 text-white border-emerald-700'
-                : toastMessage.type === 'warning'
-                ? 'bg-amber-900 text-white border-amber-700'
-                : 'bg-slate-900 text-white border-slate-700'
-            }`}
-          >
-            {toastMessage.msg}
-          </div>
-        </div>
-      )}
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
+        {/* TOAST NOTIFICATION */}
+        <AnimatePresence>
+          {toastMessage && (
+            <motion.div
+              key="toast-notification"
+              initial={{ opacity: 0, y: 16, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="fixed bottom-5 right-5 z-50 max-w-sm w-full px-4"
+            >
+              <div
+                className={`px-4 py-3 rounded-lg shadow-lg border text-sm font-medium ${
+                  toastMessage.type === 'error'
+                    ? 'bg-rose-900 text-white border-rose-700'
+                    : toastMessage.type === 'success'
+                    ? 'bg-emerald-900 text-white border-emerald-700'
+                    : toastMessage.type === 'warning'
+                    ? 'bg-amber-900 text-white border-amber-700'
+                    : 'bg-slate-900 text-white border-slate-700'
+                }`}
+              >
+                {toastMessage.msg}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-      {/* ANTI-CHEATING PROCTORING WARNING MODAL */}
-      {showCheatingModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
-          <div className="bg-white border border-rose-300 rounded-xl max-w-md w-full p-6 shadow-xl text-center">
-            <div className="w-12 h-12 bg-rose-50 text-rose-600 rounded-lg flex items-center justify-center mx-auto mb-4">
-              <EyeOff className="w-6 h-6" />
-            </div>
-            <p className="text-xs font-bold uppercase tracking-wider text-rose-700 mb-1">
-              Proctoring Alert · Warning 1 of 2
-            </p>
-            <h3 className="text-xl font-bold text-slate-900 mb-2">Tab Switching Detected</h3>
-            <p className="text-slate-600 text-sm mb-6 leading-relaxed">
-              Leaving the NIMS Exam Portal window or switching tabs is prohibited during an active assessment. A second violation will submit your exam immediately.
-            </p>
+        {/* ANTI-CHEATING PROCTORING WARNING MODAL */}
+        <AnimatePresence>
+          {showCheatingModal && (
+            <motion.div
+              key="cheating-modal"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 6 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="bg-white border border-rose-300 rounded-xl max-w-md w-full p-6 shadow-xl text-center"
+              >
+                <div className="w-12 h-12 bg-rose-50 text-rose-600 rounded-lg flex items-center justify-center mx-auto mb-4">
+                  <EyeOff className="w-6 h-6" />
+                </div>
+                <p className="text-xs font-bold uppercase tracking-wider text-rose-700 mb-1">
+                  Proctoring Alert · Warning 1 of 2
+                </p>
+                <h3 className="text-xl font-bold text-slate-900 mb-2">Tab Switching Detected</h3>
+                <p className="text-slate-600 text-sm mb-6 leading-relaxed">
+                  Leaving the NIMS Exam Portal window or switching tabs is prohibited during an active assessment. A second violation will submit your exam immediately.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowCheatingModal(false)}
+                  className="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold rounded-lg transition-colors"
+                >
+                  Return to Examination
+                </button>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* TOP BAR CONTRACT: 3 ZONES (Brand | Nav Links | Primary Action) */}
+        <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+            {/* Zone 1: Single-line brand wordmark */}
             <button
               type="button"
-              onClick={() => setShowCheatingModal(false)}
-              className="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold rounded-lg transition-colors"
+              onClick={() => {
+                if (studentStep !== 'testing') setViewMode('student');
+              }}
+              className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Return to Examination
+              <img
+                src="/assets/nims-logo.png"
+                alt="NIMS Exam Portal Logo"
+                className="h-9 w-auto object-contain shrink-0"
+              />
+              <span>NIMS Exam Portal</span>
             </button>
-          </div>
-        </div>
-      )}
 
-      {/* TOP BAR CONTRACT: 3 ZONES (Brand | Nav Links | Primary Action) */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line brand wordmark */}
-          <button
-            type="button"
-            onClick={() => {
-              if (studentStep !== 'testing') setViewMode('student');
-            }}
-            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <GraduationCap className="w-5 h-5 text-indigo-600 shrink-0" />
-            <span>NIMS Exam Portal</span>
-          </button>
-
-          {/* Zone 2: Clean single-line 3-portal navigation links */}
-          {studentStep !== 'testing' && (
-            <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
-              <button
-                type="button"
-                onClick={() => setViewMode('student')}
-                className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-                  viewMode === 'student'
-                    ? 'text-slate-900 border-indigo-600 font-semibold'
-                    : 'text-slate-600 border-transparent hover:text-slate-900'
-                }`}
-              >
-                Student Portal
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setViewMode(
-                    loggedInAdmin?.role === 'faculty' ? 'teacherDashboard' : 'teacherLogin'
-                  )
-                }
-                className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-                  viewMode === 'teacherLogin' || viewMode === 'teacherDashboard'
-                    ? 'text-slate-900 border-indigo-600 font-semibold'
-                    : 'text-slate-600 border-transparent hover:text-slate-900'
-                }`}
-              >
-                Teacher Portal
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setViewMode(
-                    loggedInAdmin?.role === 'power' ? 'adminDashboard' : 'adminLogin'
-                  )
-                }
-                className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-                  viewMode === 'adminLogin' || viewMode === 'adminDashboard'
-                    ? 'text-slate-900 border-indigo-600 font-semibold'
-                    : 'text-slate-600 border-transparent hover:text-slate-900'
-                }`}
-              >
-                Admin Console
-              </button>
-            </nav>
-          )}
+            {/* Zone 2: Clean single-line 3-portal navigation links */}
+            {studentStep !== 'testing' && (
+              <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('student')}
+                  className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    viewMode === 'student'
+                      ? 'text-slate-900 font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>Student Portal</span>
+                  {viewMode === 'student' && (
+                    <motion.span
+                      layoutId="portal-nav-underline"
+                      transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                      className="absolute left-0 right-0 -bottom-0.5 h-0.5 bg-indigo-600 rounded-full"
+                    />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setViewMode(
+                      loggedInAdmin?.role === 'faculty' ? 'teacherDashboard' : 'teacherLogin'
+                    )
+                  }
+                  className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    viewMode === 'teacherLogin' || viewMode === 'teacherDashboard'
+                      ? 'text-slate-900 font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>Teacher Portal</span>
+                  {(viewMode === 'teacherLogin' || viewMode === 'teacherDashboard') && (
+                    <motion.span
+                      layoutId="portal-nav-underline"
+                      transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                      className="absolute left-0 right-0 -bottom-0.5 h-0.5 bg-indigo-600 rounded-full"
+                    />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setViewMode(
+                      loggedInAdmin?.role === 'power' ? 'adminDashboard' : 'adminLogin'
+                    )
+                  }
+                  className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    viewMode === 'adminLogin' || viewMode === 'adminDashboard'
+                      ? 'text-slate-900 font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>Admin Console</span>
+                  {(viewMode === 'adminLogin' || viewMode === 'adminDashboard') && (
+                    <motion.span
+                      layoutId="portal-nav-underline"
+                      transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                      className="absolute left-0 right-0 -bottom-0.5 h-0.5 bg-indigo-600 rounded-full"
+                    />
+                  )}
+                </button>
+              </nav>
+            )}
 
           {/* Zone 3: Single Primary Action */}
           <div className="flex items-center gap-3 shrink-0">
@@ -2394,13 +2993,18 @@ export default function App() {
             <button
               type="button"
               onClick={() => setViewMode('student')}
-              className={`flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                viewMode === 'student'
-                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
-                  : 'text-slate-600'
+              className={`relative flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                viewMode === 'student' ? 'text-indigo-700' : 'text-slate-600'
               }`}
             >
-              Students
+              {viewMode === 'student' && (
+                <motion.span
+                  layoutId="mobile-portal-pill"
+                  transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                  className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200"
+                />
+              )}
+              <span className="relative z-10">Students</span>
             </button>
             <button
               type="button"
@@ -2409,26 +3013,40 @@ export default function App() {
                   loggedInAdmin?.role === 'faculty' ? 'teacherDashboard' : 'teacherLogin'
                 )
               }
-              className={`flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`relative flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                 viewMode === 'teacherLogin' || viewMode === 'teacherDashboard'
-                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
+                  ? 'text-indigo-700'
                   : 'text-slate-600'
               }`}
             >
-              Teacher
+              {(viewMode === 'teacherLogin' || viewMode === 'teacherDashboard') && (
+                <motion.span
+                  layoutId="mobile-portal-pill"
+                  transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                  className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200"
+                />
+              )}
+              <span className="relative z-10">Teacher</span>
             </button>
             <button
               type="button"
               onClick={() =>
                 setViewMode(loggedInAdmin?.role === 'power' ? 'adminDashboard' : 'adminLogin')
               }
-              className={`flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`relative flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                 viewMode === 'adminLogin' || viewMode === 'adminDashboard'
-                  ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
+                  ? 'text-indigo-700'
                   : 'text-slate-600'
               }`}
             >
-              Admin Console
+              {(viewMode === 'adminLogin' || viewMode === 'adminDashboard') && (
+                <motion.span
+                  layoutId="mobile-portal-pill"
+                  transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                  className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200"
+                />
+              )}
+              <span className="relative z-10">Admin Console</span>
             </button>
           </div>
         )}
@@ -2436,7 +3054,15 @@ export default function App() {
 
       {/* MAIN CONTENT */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10">
-        {viewMode === 'student' ? (
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={viewMode}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {viewMode === 'student' ? (
           <StudentPortal
             studentStep={studentStep}
             studentAuthMode={studentAuthMode}
@@ -2461,6 +3087,8 @@ export default function App() {
             setStudentName={setStudentName}
             studentRollNo={studentRollNo}
             setStudentRollNo={setStudentRollNo}
+            studentClass={studentClass}
+            setStudentClass={setStudentClass}
             enteredTestId={enteredTestId}
             setEnteredTestId={setEnteredTestId}
             enteredTestPassword={enteredTestPassword}
@@ -2681,9 +3309,37 @@ export default function App() {
             powerNewRecoveryKeyInput={powerNewRecoveryKeyInput}
             setPowerNewRecoveryKeyInput={setPowerNewRecoveryKeyInput}
             handleChangePowerAdminPassword={handleChangePowerAdminPassword}
+            studentDirectoryList={studentDirectoryList}
+            editingStudentProfile={editingStudentProfile}
+            stuNameInput={stuNameInput}
+            setStuNameInput={setStuNameInput}
+            stuClassInput={stuClassInput}
+            setStuClassInput={setStuClassInput}
+            stuRollNoInput={stuRollNoInput}
+            setStuRollNoInput={setStuRollNoInput}
+            stuIdInput={stuIdInput}
+            setStuIdInput={setStuIdInput}
+            stuEmailInput={stuEmailInput}
+            setStuEmailInput={setStuEmailInput}
+            stuPassInput={stuPassInput}
+            setStuPassInput={setStuPassInput}
+            stuStatusInput={stuStatusInput}
+            setStuStatusInput={setStuStatusInput}
+            studentSearchQuery={studentSearchQuery}
+            setStudentSearchQuery={setStudentSearchQuery}
+            confirmDeleteStudentId={confirmDeleteStudentId}
+            setConfirmDeleteStudentId={setConfirmDeleteStudentId}
+            handleEditStudentClick={handleEditStudentClick}
+            handleCancelEditStudent={handleCancelEditStudent}
+            handleSaveStudentAccount={handleSaveStudentAccount}
+            handleToggleStudentStatus={handleToggleStudentStatus}
+            handleDeleteStudentAccount={handleDeleteStudentAccount}
           />
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
     </div>
+    </MotionConfig>
   );
 }

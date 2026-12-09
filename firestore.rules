@@ -95,10 +95,11 @@ service cloud.firestore {
 
     function isValidExamResult(data) {
       return data.keys().hasAll(['studentUid', 'studentName', 'studentRollNo', 'studentEmail', 'testId', 'topic', 'correctAnswers', 'totalQuestions', 'percentage', 'passed', 'timeTakenSeconds', 'submittedAt']) &&
-        data.keys().hasOnly(['studentUid', 'studentName', 'studentRollNo', 'studentEmail', 'testId', 'topic', 'ownerKey', 'ownerEmail', 'ownerName', 'correctAnswers', 'totalQuestions', 'percentage', 'passingPercentage', 'passed', 'timeTakenSeconds', 'tabWarnings', 'autoSubmittedReason', 'answerBreakdown', 'startedAt', 'submittedAt']) &&
+        data.keys().hasOnly(['studentUid', 'studentName', 'studentRollNo', 'studentClass', 'studentEmail', 'testId', 'topic', 'ownerKey', 'ownerEmail', 'ownerName', 'correctAnswers', 'totalQuestions', 'percentage', 'passingPercentage', 'passed', 'timeTakenSeconds', 'tabWarnings', 'autoSubmittedReason', 'answerBreakdown', 'startedAt', 'submittedAt']) &&
         data.studentUid is string && data.studentUid == request.auth.uid &&
         data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
         data.studentRollNo is string && data.studentRollNo.size() >= 1 && data.studentRollNo.size() <= 64 &&
+        (!('studentClass' in data) || (data.studentClass is string && data.studentClass.size() <= 120)) &&
         data.studentEmail is string && data.studentEmail.size() >= 3 && data.studentEmail.size() <= 160 &&
         data.testId is string && data.testId.size() >= 1 && data.testId.size() <= 64 &&
         data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
@@ -120,12 +121,18 @@ service cloud.firestore {
 
     function isValidStudentProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'name', 'rollNo', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'name', 'rollNo', 'updatedAt']) &&
-        data.uid is string && data.uid == request.auth.uid &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'rollNo', 'className', 'studentId', 'passwordHash', 'status', 'managedByUid', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.rollNo is string && data.rollNo.size() >= 1 && data.rollNo.size() <= 64 &&
-        data.updatedAt is number;
+        data.updatedAt is number &&
+        (!('className' in data) || (data.className is string && data.className.size() <= 120)) &&
+        (!('studentId' in data) || (data.studentId is string && data.studentId.size() <= 64)) &&
+        (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
+        (!('status' in data) || (data.status in ['active', 'suspended'])) &&
+        (!('managedByUid' in data) || (data.managedByUid is string && data.managedByUid.size() <= 128)) &&
+        (!('createdAt' in data) || data.createdAt is number);
     }
 
     function isValidPowerAdminConfig(data) {
@@ -212,10 +219,39 @@ service cloud.firestore {
     match /student_profiles/{profileId} {
       allow get: if isSignedIn() && isValidId(profileId) && (profileId == request.auth.uid || isAdmin());
       allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isSignedIn() && isValidId(profileId) && profileId == request.auth.uid && isValidStudentProfile(incoming());
-      allow update: if isSignedIn() && isValidId(profileId) && profileId == request.auth.uid && isValidStudentProfile(incoming()) &&
-        incoming().uid == existing().uid;
+      allow create: if isValidId(profileId) && isValidStudentProfile(incoming()) && (
+        isPowerAdmin() ||
+        (
+          isSignedIn() &&
+          profileId == request.auth.uid &&
+          incoming().uid == request.auth.uid &&
+          (!('status' in incoming()) || incoming().status == 'active') &&
+          !('managedByUid' in incoming())
+        )
+      );
+      allow update: if isValidId(profileId) && isValidStudentProfile(incoming()) && (
+        isPowerAdmin() ||
+        (
+          isSignedIn() &&
+          profileId == request.auth.uid &&
+          incoming().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'rollNo', 'className', 'email', 'updatedAt'])
+        )
+      );
       allow delete: if isPowerAdmin() && isValidId(profileId);
+    }
+
+    // Collection: student_directory (Email-keyed overrides managed by Power Admin)
+    match /student_directory/{email} {
+      allow get: if isValidId(email) && (
+        isPowerAdmin() ||
+        (isEmailVerified() && request.auth.token.email is string && request.auth.token.email.lower() == email)
+      );
+      allow list: if isPowerAdmin();
+      allow create: if isPowerAdmin() && isValidId(email) && isValidStudentProfile(incoming()) && incoming().email == email;
+      allow update: if isPowerAdmin() && isValidId(email) && isValidStudentProfile(incoming()) && incoming().email == email;
+      allow delete: if isPowerAdmin() && isValidId(email);
     }
 
     // Collection: nims_config

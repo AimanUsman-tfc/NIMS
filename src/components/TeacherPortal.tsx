@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   BookOpen,
@@ -170,7 +171,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
         <div className="lg:col-span-7 space-y-8 pt-2">
           <div>
             <p className="text-xs font-semibold tracking-wider uppercase text-indigo-700 mb-3">
-              NIMS Institute · Faculty &amp; Instructor Workspace
+              NIMS Exam Portal · Faculty &amp; Instructor Workspace
             </p>
             <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15] text-balance max-w-2xl">
               Dedicated teacher workspace for question banks, exam rooms, and class grading.
@@ -214,8 +215,12 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
         {/* Right Column: Teacher Login Card */}
         <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-xs">
           <div className="mb-6">
-            <div className="w-11 h-11 bg-indigo-600 text-white rounded-lg flex items-center justify-center mb-4">
-              <GraduationCap className="w-5 h-5" />
+            <div className="mb-4">
+              <img
+                src="/assets/nims-logo.png"
+                alt="NIMS Exam Portal Logo"
+                className="h-14 w-auto object-contain"
+              />
             </div>
             <h3 className="text-2xl font-bold text-slate-900">Teacher Sign In</h3>
             <p className="text-slate-500 text-sm mt-1">
@@ -324,27 +329,41 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
     return (
       <div className="space-y-6">
         {/* Answer Sheet Inspection Modal */}
-        {selectedSubmissionModal && (
-          <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
-            <div className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden">
-              <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-indigo-300 font-semibold">
-                    NIMS Exam Answer Sheet · {selectedSubmissionModal.testId}
-                  </p>
-                  <h3 className="text-lg font-bold mt-0.5">
-                    {selectedSubmissionModal.studentName} ({selectedSubmissionModal.studentRollNo})
-                  </h3>
-                  <p className="text-xs text-slate-300">{selectedSubmissionModal.studentEmail}</p>
+        <AnimatePresence>
+          {selectedSubmissionModal && (
+            <motion.div
+              key="teacher-submission-modal"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 6 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden"
+              >
+                <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
+                  <div>
+                    <p className="text-xs text-indigo-300 font-semibold">
+                      NIMS Exam Answer Sheet · {selectedSubmissionModal.testId}
+                    </p>
+                    <h3 className="text-lg font-bold mt-0.5">
+                      {selectedSubmissionModal.studentName} ({selectedSubmissionModal.studentRollNo})
+                    </h3>
+                    <p className="text-xs text-slate-300">{selectedSubmissionModal.studentEmail}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubmissionModal(null)}
+                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedSubmissionModal(null)}
-                  className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
 
               <div className="p-5 overflow-y-auto space-y-3 flex-1">
                 <div className="grid grid-cols-3 gap-3 text-center bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
@@ -405,9 +424,10 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                   </p>
                 )}
               </div>
-            </div>
-          </div>
-        )}
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {!isCloudTeacherSynced && (
           <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -435,7 +455,11 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 border-b border-slate-200">
             <div>
               <p className="text-xs font-semibold text-slate-500 mb-1 flex items-center gap-1.5">
-                <GraduationCap className="w-3.5 h-3.5 text-indigo-600" />
+                <img
+                  src="/assets/nims-logo.png"
+                  alt="NIMS Logo"
+                  className="h-4 w-auto object-contain shrink-0"
+                />
                 <span>
                   Teacher Portal · {loggedInTeacher.name}
                   {loggedInTeacher.email ? ` (${loggedInTeacher.email})` : ''}
@@ -453,38 +477,59 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
               <button
                 type="button"
                 onClick={() => setTeacherTab('results')}
-                className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   teacherTab === 'results'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Users className="w-3.5 h-3.5" />
-                <span>My Results ({scopedSubmissions.length})</span>
+                {teacherTab === 'results' && (
+                  <motion.span
+                    layoutId="teacher-tab-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                    className="absolute inset-0 bg-white rounded-md shadow-xs"
+                  />
+                )}
+                <Users className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">My Results ({scopedSubmissions.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setTeacherTab('rooms')}
-                className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   teacherTab === 'rooms'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <DoorOpen className="w-3.5 h-3.5" />
-                <span>My Test Rooms ({scopedTestRooms.length})</span>
+                {teacherTab === 'rooms' && (
+                  <motion.span
+                    layoutId="teacher-tab-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                    className="absolute inset-0 bg-white rounded-md shadow-xs"
+                  />
+                )}
+                <DoorOpen className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">My Test Rooms ({scopedTestRooms.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setTeacherTab('questions')}
-                className={`px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative px-3.5 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   teacherTab === 'questions'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>My Question Bank ({scopedQuestions.length})</span>
+                {teacherTab === 'questions' && (
+                  <motion.span
+                    layoutId="teacher-tab-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 35 }}
+                    className="absolute inset-0 bg-white rounded-md shadow-xs"
+                  />
+                )}
+                <BookOpen className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">My Question Bank ({scopedQuestions.length})</span>
               </button>
             </div>
           </div>
@@ -517,8 +562,16 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
           </div>
         </div>
 
-        {/* TAB 1: MY RESULTS */}
-        {teacherTab === 'results' && (
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={teacherTab}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {/* TAB 1: MY RESULTS */}
+            {teacherTab === 'results' && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="flex flex-wrap gap-3 flex-1">
@@ -1044,6 +1097,8 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
             </div>
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     );
   }
