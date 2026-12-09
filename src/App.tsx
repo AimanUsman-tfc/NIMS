@@ -236,6 +236,48 @@ export default function App() {
     setFilterInstructorKey('ALL');
   }, []);
 
+  const [isExamFullscreen, setIsExamFullscreen] = useState(false);
+
+  const enterExamFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    try {
+      const el = document.documentElement;
+      if (!document.fullscreenElement && el.requestFullscreen) {
+        const res = el.requestFullscreen();
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            // Browser/iframe blocked native fullscreen; full-viewport focus overlay remains active
+          });
+        }
+      }
+    } catch {
+      // Ignore fullscreen restrictions
+    }
+  }, []);
+
+  const exitExamFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        const res = document.exitFullscreen();
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore fullscreen exit errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFullscreenChange = () => {
+      setIsExamFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -782,12 +824,13 @@ export default function App() {
 
       isTestActiveRef.current = false;
       setShowCheatingModal(false);
+      exitExamFullscreen();
       setActiveResult(resultRecord);
       setStudentStep('result');
       isSubmittingRef.current = false;
       setIsSubmittingTest(false);
     },
-    [user]
+    [user, exitExamFullscreen]
   );
 
   // 1-Hour Cooldown Timer
@@ -863,45 +906,25 @@ export default function App() {
     };
   }, [viewMode, studentStep, currentQuestionIdx, perQuestionSeconds, isSubmittingTest, finishAndSubmitTest]);
 
-  // Anti-Cheating Visibility & Blur Detection
+  // Silent Tab-Switch Logging (No distracting popups or forced interruptions during exam)
   useEffect(() => {
-    const handleViolation = (source: 'visibility' | 'blur') => {
-      if (!isTestActiveRef.current || isSubmittingRef.current) return;
+    const onVisibilityChange = () => {
+      if (!document.hidden || !isTestActiveRef.current || isSubmittingRef.current) return;
       const now = Date.now();
-      // Grace period during initial exam mount prevents browser popups/focus transitions from burning a strike
       if (now - examStartedAtMsRef.current < 2500) return;
-      // Do not stack another strike while the warning modal is already visible
-      if (showCheatingModalRef.current) return;
-      // Deduplicate paired blur + visibilitychange events fired together on a single tab switch
       if (now - lastViolationAtMsRef.current < 1500) return;
-      if (source === 'blur' && !document.hidden && document.hasFocus()) return;
 
       lastViolationAtMsRef.current = now;
       const nextWarnings = warningsRef.current + 1;
       warningsRef.current = nextWarnings;
       setTabWarnings(nextWarnings);
-
-      if (nextWarnings >= 2) {
-        finishAndSubmitTest(null, 'Auto-Submitted Due to Tab Switching (2/2 Warnings)');
-      } else {
-        setShowCheatingModal(true);
-      }
-    };
-
-    const onVisibilityChange = () => {
-      if (document.hidden) handleViolation('visibility');
-    };
-    const onWindowBlur = () => {
-      handleViolation('blur');
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('blur', onWindowBlur);
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('blur', onWindowBlur);
     };
-  }, [finishAndSubmitTest]);
+  }, []);
 
   const myPastResults = useMemo(() => {
     const cleanEmail = (studentEmail || '').trim().toLowerCase();
@@ -1266,6 +1289,11 @@ export default function App() {
           (r.testPassword || '').trim() === cleanTestPass
       );
 
+      // Request fullscreen immediately within the user click gesture when room matches
+      if (matchedRoom) {
+        enterExamFullscreen();
+      }
+
       // If signed in and room wasn't found in local state yet, fetch fresh rooms from Firestore
       if (!matchedRoom && user) {
         try {
@@ -1447,8 +1475,11 @@ export default function App() {
       setTestStartTime(startMs);
       setTabWarnings(0);
       warningsRef.current = 0;
+      setToastMessage(null);
+      setShowCheatingModal(false);
       setEnteredTestPassword('');
       setActiveResult(null);
+      enterExamFullscreen();
       setStudentStep('testing');
     } finally {
       setIsJoiningRoom(false);
@@ -1486,6 +1517,7 @@ export default function App() {
     if (questionTimerRef.current) clearInterval(questionTimerRef.current);
     isTestActiveRef.current = false;
     setShowCheatingModal(false);
+    exitExamFullscreen();
     setEnteredTestId('');
     setEnteredTestPassword('');
     setActiveRoom(null);
@@ -1506,6 +1538,7 @@ export default function App() {
     if (questionTimerRef.current) clearInterval(questionTimerRef.current);
     isTestActiveRef.current = false;
     setShowCheatingModal(false);
+    exitExamFullscreen();
     if (user) {
       try {
         await signOut(auth);
@@ -2842,9 +2875,9 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
-        {/* TOAST NOTIFICATION */}
+        {/* TOAST NOTIFICATION (hidden during active exam so nothing pops up over questions) */}
         <AnimatePresence>
-          {toastMessage && (
+          {toastMessage && !(viewMode === 'student' && studentStep === 'testing') && (
             <motion.div
               key="toast-notification"
               initial={{ opacity: 0, y: 16, scale: 0.96 }}
@@ -2870,48 +2903,9 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* ANTI-CHEATING PROCTORING WARNING MODAL */}
-        <AnimatePresence>
-          {showCheatingModal && (
-            <motion.div
-              key="cheating-modal"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95, y: 8 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.96, y: 6 }}
-                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                className="bg-white border border-rose-300 rounded-xl max-w-md w-full p-6 shadow-xl text-center"
-              >
-                <div className="w-12 h-12 bg-rose-50 text-rose-600 rounded-lg flex items-center justify-center mx-auto mb-4">
-                  <EyeOff className="w-6 h-6" />
-                </div>
-                <p className="text-xs font-bold uppercase tracking-wider text-rose-700 mb-1">
-                  Proctoring Alert · Warning 1 of 2
-                </p>
-                <h3 className="text-xl font-bold text-slate-900 mb-2">Tab Switching Detected</h3>
-                <p className="text-slate-600 text-sm mb-6 leading-relaxed">
-                  Leaving the NIMS Exam Portal window or switching tabs is prohibited during an active assessment. A second violation will submit your exam immediately.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowCheatingModal(false)}
-                  className="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold rounded-lg transition-colors"
-                >
-                  Return to Examination
-                </button>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* TOP BAR CONTRACT: 3 ZONES (Brand | Nav Links | Primary Action) */}
-        <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+        {/* TOP BAR CONTRACT: 3 ZONES (Brand | Nav Links | Primary Action) - Hidden during Fullscreen Exam */}
+        {!(viewMode === 'student' && studentStep === 'testing') && (
+          <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
             {/* Zone 1: Single-line brand wordmark */}
             <button
@@ -3159,7 +3153,8 @@ export default function App() {
             </button>
           </div>
         )}
-      </header>
+          </header>
+        )}
 
       {/* MAIN CONTENT */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10">
@@ -3224,6 +3219,9 @@ export default function App() {
             existingUserEmail={user?.email || ''}
             handleContinueExistingStudentSession={handleContinueExistingStudentSession}
             handleSwitchStudentAccount={handleSwitchStudentAccount}
+            timeRemaining={timeRemaining}
+            isExamFullscreen={isExamFullscreen}
+            onEnterFullscreen={enterExamFullscreen}
           />
         ) : viewMode === 'teacherLogin' || viewMode === 'teacherDashboard' ? (
           <TeacherPortal
