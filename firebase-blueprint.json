@@ -48,6 +48,7 @@
         "studentEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
         "testId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
         "ownerKey": { "type": "string", "maxLength": 160 },
         "ownerEmail": { "type": "string", "maxLength": 160 },
         "ownerName": { "type": "string", "maxLength": 120 },

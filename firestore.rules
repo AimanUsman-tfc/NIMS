@@ -95,7 +95,7 @@ service cloud.firestore {
 
     function isValidExamResult(data) {
       return data.keys().hasAll(['studentUid', 'studentName', 'studentRollNo', 'studentEmail', 'testId', 'topic', 'correctAnswers', 'totalQuestions', 'percentage', 'passed', 'timeTakenSeconds', 'submittedAt']) &&
-        data.keys().hasOnly(['studentUid', 'studentName', 'studentRollNo', 'studentClass', 'studentEmail', 'testId', 'topic', 'ownerKey', 'ownerEmail', 'ownerName', 'correctAnswers', 'totalQuestions', 'percentage', 'passingPercentage', 'passed', 'timeTakenSeconds', 'tabWarnings', 'autoSubmittedReason', 'answerBreakdown', 'startedAt', 'submittedAt']) &&
+        data.keys().hasOnly(['studentUid', 'studentName', 'studentRollNo', 'studentClass', 'studentEmail', 'testId', 'topic', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'correctAnswers', 'totalQuestions', 'percentage', 'passingPercentage', 'passed', 'timeTakenSeconds', 'tabWarnings', 'autoSubmittedReason', 'answerBreakdown', 'startedAt', 'submittedAt']) &&
         data.studentUid is string && data.studentUid == request.auth.uid &&
         data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
         data.studentRollNo is string && data.studentRollNo.size() >= 1 && data.studentRollNo.size() <= 64 &&
@@ -114,6 +114,7 @@ service cloud.firestore {
         (!('autoSubmittedReason' in data) || (data.autoSubmittedReason is string && data.autoSubmittedReason.size() <= 200)) &&
         (!('answerBreakdown' in data) || (data.answerBreakdown is list && data.answerBreakdown.size() <= 100)) &&
         (!('startedAt' in data) || data.startedAt is number) &&
+        (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
         (!('ownerKey' in data) || (data.ownerKey is string && data.ownerKey.size() <= 160)) &&
         (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
         (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120));
@@ -185,7 +186,7 @@ service cloud.firestore {
     // Collection: testRooms
     match /testRooms/{roomId} {
       allow get: if isSignedIn() && isValidId(roomId);
-      allow list: if isSignedIn() && (isAdmin() || resource.data.testId is string);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.questionsPerStudent >= 1);
       allow create: if isAdmin() && isValidId(roomId) && isValidTestRoom(incoming()) && incoming().ownerUid == request.auth.uid;
       allow update: if isAdmin() && isValidId(roomId) && isValidTestRoom(incoming()) &&
         (isPowerAdmin() || existing().ownerUid == request.auth.uid) &&
@@ -197,7 +198,7 @@ service cloud.firestore {
     // Collection: questions
     match /questions/{questionId} {
       allow get: if isSignedIn() && isValidId(questionId);
-      allow list: if isSignedIn() && (isAdmin() || resource.data.topic is string);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.correctIndex >= 0);
       allow create: if isAdmin() && isValidId(questionId) && isValidQuestion(incoming()) && incoming().ownerUid == request.auth.uid;
       allow update: if isAdmin() && isValidId(questionId) && isValidQuestion(incoming()) &&
         (isPowerAdmin() || existing().ownerUid == request.auth.uid) &&

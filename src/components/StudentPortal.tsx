@@ -190,14 +190,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <div className="border-t border-slate-200 pt-6">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-semibold text-slate-900">
-                Active Sample Examination Rooms
+                Active Examination Rooms
               </h3>
               <span className="text-xs text-slate-500 font-mono tabular-nums">
                 {testRooms.length} rooms available
               </span>
             </div>
-            <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl bg-white">
-              {testRooms.slice(0, 4).map((room) => (
+            <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl bg-white max-h-64 overflow-y-auto">
+              {testRooms.map((room) => (
                 <div
                   key={room.id}
                   className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
@@ -207,6 +207,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       {room.testId}
                     </span>
                     <span className="font-medium text-slate-900">{room.topic}</span>
+                    {room.ownerName && (
+                      <span className="text-xs text-slate-500 ml-2">· by {room.ownerName}</span>
+                    )}
                   </div>
                   <div className="text-xs text-slate-500 font-mono tabular-nums">
                     {room.questionsPerStudent} MCQs · {room.durationMinutes} min · Pass {room.passingPercentage}%
@@ -476,6 +479,25 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </button>
           </div>
 
+          {!isCloudSynced && (
+            <div className="mb-5 p-3.5 bg-amber-50 border border-amber-200 rounded-lg flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-amber-950">
+                <p className="font-semibold">Local Preview Mode — Teacher Rooms Not Synced</p>
+                <p className="text-amber-800 mt-0.5">
+                  Connect your Google account to load live tests created by your Teachers and submit official results.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={isAuthenticatingStudent}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                Connect Google Account
+              </button>
+            </div>
+          )}
+
           {formError && (
             <div className="mb-5 p-3 bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-lg flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
@@ -630,7 +652,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               <span className="text-xs text-slate-500">Click to fill ID</span>
             </div>
 
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-1">
               {testRooms.map((room) => {
                 const knownPass = sampleCredentials[room.testId.toUpperCase()];
                 return (
@@ -639,6 +661,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <p className="text-sm font-semibold text-slate-900 truncate">{room.topic}</p>
                       <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
                         {room.testId} · {room.questionsPerStudent} Qs · {room.durationMinutes} min
+                        {room.ownerName ? ` · ${room.ownerName}` : ''}
                       </p>
                     </div>
                     <button

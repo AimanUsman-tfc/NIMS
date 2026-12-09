@@ -226,6 +226,13 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 4000);
   }, []);
 
+  const resetDashboardFilters = useCallback(() => {
+    setSearchQuery('');
+    setFilterTestId('ALL');
+    setFilterStatus('ALL');
+    setFilterInstructorKey('ALL');
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -298,10 +305,12 @@ export default function App() {
   useEffect(() => {
     if (!authReady || !user) return;
 
-    // Sync Test Rooms
-    const roomsColRef = collection(db, 'testRooms');
+    // Sync Test Rooms (rule-compliant filtered query for students, full collection for admins/teachers)
+    const roomsQuery = isFirebaseAdmin
+      ? collection(db, 'testRooms')
+      : query(collection(db, 'testRooms'), where('questionsPerStudent', '>=', 1));
     const unsubRooms = onSnapshot(
-      roomsColRef,
+      roomsQuery,
       async (snapshot) => {
         if (snapshot.empty && isFirebaseAdmin) {
           for (const room of INITIAL_TEST_ROOMS) {
@@ -330,10 +339,12 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'testRooms')
     );
 
-    // Sync Question Bank
-    const questionsColRef = collection(db, 'questions');
+    // Sync Question Bank (rule-compliant filtered query for students, full collection for admins/teachers)
+    const questionsQuery = isFirebaseAdmin
+      ? collection(db, 'questions')
+      : query(collection(db, 'questions'), where('correctIndex', '>=', 0));
     const unsubQuestions = onSnapshot(
-      questionsColRef,
+      questionsQuery,
       async (snapshot) => {
         if (snapshot.empty && isFirebaseAdmin) {
           for (const q of INITIAL_QUESTIONS) {
@@ -573,9 +584,12 @@ export default function App() {
 
   const doesAdminOwnItem = useCallback(
     (
-      item: { ownerKey?: string; ownerEmail?: string; ownerName?: string },
+      item: { ownerUid?: string; ownerKey?: string; ownerEmail?: string; ownerName?: string },
       admin: LoggedInAdmin
     ) => {
+      if (admin.uid && item.ownerUid && item.ownerUid.trim() === admin.uid.trim()) {
+        return true;
+      }
       const adminKeys = new Set(
         [admin.identifier, admin.email, admin.name]
           .filter(Boolean)
@@ -609,10 +623,14 @@ export default function App() {
     const myRoomIds = new Set(
       testRooms
         .filter((r) => doesAdminOwnItem(r, loggedInAdmin))
-        .map((r) => (r.testId || '').toUpperCase())
+        .map((r) => (r.testId || '').trim().toUpperCase())
+        .filter(Boolean)
     );
     return submissions.filter((sub) => {
-      return doesAdminOwnItem(sub, loggedInAdmin) || myRoomIds.has((sub.testId || '').toUpperCase());
+      return (
+        doesAdminOwnItem(sub, loggedInAdmin) ||
+        myRoomIds.has((sub.testId || '').trim().toUpperCase())
+      );
     });
   }, [submissions, testRooms, loggedInAdmin, doesAdminOwnItem]);
 
@@ -725,6 +743,7 @@ export default function App() {
         studentEmail: state.studentEmail,
         testId: state.activeRoom?.testId || 'N/A',
         topic: state.activeRoom?.topic || 'General',
+        ...(state.activeRoom?.ownerUid ? { ownerUid: state.activeRoom.ownerUid } : {}),
         ownerKey:
           state.activeRoom?.ownerKey ||
           state.activeRoom?.ownerEmail ||
@@ -1235,7 +1254,10 @@ export default function App() {
       // If signed in and room wasn't found in local state yet, fetch fresh rooms from Firestore
       if (!matchedRoom && user) {
         try {
-          const freshSnap = await getDocs(collection(db, 'testRooms'));
+          const roomsLookupQuery = isFirebaseAdmin
+            ? collection(db, 'testRooms')
+            : query(collection(db, 'testRooms'), where('questionsPerStudent', '>=', 1));
+          const freshSnap = await getDocs(roomsLookupQuery);
           if (!freshSnap.empty) {
             const loadedRooms = freshSnap.docs.map((d) => ({
               id: d.id,
@@ -1347,7 +1369,10 @@ export default function App() {
 
       if (topicPool.length === 0 && user) {
         try {
-          const freshQSnap = await getDocs(collection(db, 'questions'));
+          const questionsLookupQuery = isFirebaseAdmin
+            ? collection(db, 'questions')
+            : query(collection(db, 'questions'), where('correctIndex', '>=', 0));
+          const freshQSnap = await getDocs(questionsLookupQuery);
           if (!freshQSnap.empty) {
             const loadedQs = freshQSnap.docs.map((d) => ({
               id: d.id,
@@ -1513,11 +1538,13 @@ export default function App() {
       setLoggedInAdmin({
         role: 'faculty',
         id: existingInvite.facultyId,
+        uid: gUser.uid,
         name: existingInvite.name || gUser.displayName || 'Teacher',
         email: emailLower,
         identifier: existingInvite.identifier || emailLower,
         department: existingInvite.department || ''
       });
+      resetDashboardFilters();
       setTeacherTab('results');
       setViewMode('teacherDashboard');
       showToast(`Welcome, ${existingInvite.name || 'Teacher'}.`, 'success');
@@ -1530,11 +1557,13 @@ export default function App() {
       setLoggedInAdmin({
         role: 'faculty',
         id: gUser.uid,
+        uid: gUser.uid,
         name: gUser.displayName || 'Admin Instructor',
         email: emailLower,
         identifier: emailLower,
         department: 'Administration'
       });
+      resetDashboardFilters();
       setTeacherTab('results');
       setViewMode('teacherDashboard');
       showToast(`Signed into Teacher Workspace (${emailLower}).`, 'success');
@@ -1601,11 +1630,13 @@ export default function App() {
     setLoggedInAdmin({
       role: 'faculty',
       id: gUser.uid,
+      uid: gUser.uid,
       name: teacherName,
       email: emailLower,
       identifier,
       department: 'Self-Registered Gmail Faculty'
     });
+    resetDashboardFilters();
     setTeacherTab('results');
     setViewMode('teacherDashboard');
     showToast(
@@ -1680,6 +1711,7 @@ export default function App() {
         identifier: matchedFaculty.identifier || matchedFaculty.name.trim().toLowerCase(),
         department: matchedFaculty.department || ''
       });
+      resetDashboardFilters();
       setTeacherIdentifierInput('');
       setTeacherPassInput('');
       setTeacherTab('results');
@@ -1713,10 +1745,12 @@ export default function App() {
       setIsFirebaseAdmin(true);
       setLoggedInAdmin({
         role: 'power',
+        uid: gUser.uid,
         name: gUser.displayName || 'Power Admin',
         email: emailLower,
         identifier: emailLower
       });
+      resetDashboardFilters();
       setAdminTab('results');
       setViewMode('adminDashboard');
       showToast(`Signed in to Admin Console (${ADMIN_CONSOLE_EMAIL}).`, 'success');
@@ -1746,10 +1780,12 @@ export default function App() {
     const emailLower = (user.email || '').trim().toLowerCase();
     setLoggedInAdmin({
       role: 'power',
+      uid: user.uid,
       name: user.displayName || 'Power Admin',
       email: emailLower,
       identifier: emailLower
     });
+    resetDashboardFilters();
     setAdminTab('results');
     setViewMode('adminDashboard');
     showToast(`Connected to Admin Console (${ADMIN_CONSOLE_EMAIL}).`, 'success');
@@ -1934,6 +1970,7 @@ export default function App() {
         email: powerAdminConfig.email,
         identifier: powerAdminConfig.email.toLowerCase()
       });
+      resetDashboardFilters();
       setAdminIdentifierInput('');
       setAdminPassInput('');
       setAdminTab('results');
@@ -2860,11 +2897,12 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    resetDashboardFilters();
                     setViewMode(
                       loggedInAdmin?.role === 'faculty' ? 'teacherDashboard' : 'teacherLogin'
-                    )
-                  }
+                    );
+                  }}
                   className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     viewMode === 'teacherLogin' || viewMode === 'teacherDashboard'
                       ? 'text-slate-900 font-semibold'
@@ -2882,11 +2920,12 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    resetDashboardFilters();
                     setViewMode(
                       loggedInAdmin?.role === 'power' ? 'adminDashboard' : 'adminLogin'
-                    )
-                  }
+                    );
+                  }}
                   className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     viewMode === 'adminLogin' || viewMode === 'adminDashboard'
                       ? 'text-slate-900 font-semibold'
@@ -3008,11 +3047,12 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                resetDashboardFilters();
                 setViewMode(
                   loggedInAdmin?.role === 'faculty' ? 'teacherDashboard' : 'teacherLogin'
-                )
-              }
+                );
+              }}
               className={`relative flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                 viewMode === 'teacherLogin' || viewMode === 'teacherDashboard'
                   ? 'text-indigo-700'
@@ -3030,9 +3070,10 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() =>
-                setViewMode(loggedInAdmin?.role === 'power' ? 'adminDashboard' : 'adminLogin')
-              }
+              onClick={() => {
+                resetDashboardFilters();
+                setViewMode(loggedInAdmin?.role === 'power' ? 'adminDashboard' : 'adminLogin');
+              }}
               className={`relative flex-1 py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                 viewMode === 'adminLogin' || viewMode === 'adminDashboard'
                   ? 'text-indigo-700'
@@ -3130,7 +3171,14 @@ export default function App() {
             setTeacherPassInput={setTeacherPassInput}
             handleTeacherCredentialLogin={handleTeacherCredentialLogin}
             handleGoogleTeacherSignIn={handleGoogleTeacherSignIn}
-            isCloudTeacherSynced={Boolean(user && isFirebaseAdmin)}
+            isCloudTeacherSynced={Boolean(
+              user &&
+                isFirebaseAdmin &&
+                (!loggedInAdmin?.email ||
+                  !user.email ||
+                  user.email.toLowerCase() === loggedInAdmin.email.toLowerCase() ||
+                  isAdminConsoleEmail(user.email))
+            )}
             existingFirebaseTeacherEmail={user?.email || ''}
             handleContinueExistingTeacherSession={handleContinueExistingTeacherSession}
             onSwitchToAdminLogin={() =>

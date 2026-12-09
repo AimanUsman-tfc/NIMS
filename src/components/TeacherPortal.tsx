@@ -352,7 +352,11 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                       NIMS Exam Answer Sheet · {selectedSubmissionModal.testId}
                     </p>
                     <h3 className="text-lg font-bold mt-0.5">
-                      {selectedSubmissionModal.studentName} ({selectedSubmissionModal.studentRollNo})
+                      {selectedSubmissionModal.studentName} ({selectedSubmissionModal.studentRollNo}
+                      {selectedSubmissionModal.studentClass
+                        ? ` · ${selectedSubmissionModal.studentClass}`
+                        : ''}
+                      )
                     </h3>
                     <p className="text-xs text-slate-300">{selectedSubmissionModal.studentEmail}</p>
                   </div>
@@ -646,7 +650,15 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                       <tr key={sub.id || i} className="hover:bg-slate-50 transition-colors">
                         <td className="py-3 px-4">
                           <div className="font-semibold text-slate-900">{sub.studentName}</div>
-                          <div className="text-xs font-mono text-indigo-700">{sub.studentRollNo}</div>
+                          <div className="text-xs font-mono text-indigo-700">
+                            {sub.studentRollNo}
+                            {sub.studentClass ? (
+                              <span className="font-sans text-slate-500">
+                                {' '}
+                                · {sub.studentClass}
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600">{sub.studentEmail}</td>
                         <td className="py-3 px-4">

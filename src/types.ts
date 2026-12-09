@@ -47,6 +47,7 @@ export interface ExamResult {
   studentEmail: string;
   testId: string;
   topic: string;
+  ownerUid?: string;
   ownerKey?: string;
   ownerEmail?: string;
   ownerName?: string;
@@ -114,6 +115,7 @@ export interface FacultyInvite {
 export interface LoggedInAdmin {
   role: 'power' | 'faculty';
   id?: string;
+  uid?: string;
   name: string;
   email?: string;
   identifier: string;
