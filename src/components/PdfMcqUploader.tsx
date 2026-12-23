@@ -12,10 +12,12 @@ import {
   X
 } from 'lucide-react';
 import {
+  extractAnswerKeyFromFile,
   extractTextFromPdf,
   normalizeQuestionKey,
   ocrImageFilesMcqs,
   ocrScannedPdfMcqs,
+  ocrSelectedPdfPages,
   parseAnswerKeyText,
   parsePdfMcqsWithAnswerKey,
   type ParsedPdfQuestion,
@@ -38,8 +40,11 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
   existingQuestions = []
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const keyFileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastPdfFileRef = useRef<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isReading, setIsReading] = useState(false);
+  const [isScanningKeyFile, setIsScanningKeyFile] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [fileName, setFileName] = useState('');
@@ -54,6 +59,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
   const [showKeyTool, setShowKeyTool] = useState(false);
   const [showUnmatchedOnly, setShowUnmatchedOnly] = useState(false);
   const [duplicateInPdfCount, setDuplicateInPdfCount] = useState(0);
+  const [skippedNumbers, setSkippedNumbers] = useState<number[]>([]);
   const [readingStatus, setReadingStatus] = useState('');
   const [ocrEngine, setOcrEngine] = useState<'none' | 'cloud' | 'local'>('none');
 
@@ -63,6 +69,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setAnswerKeyFound(result.answerKeyFound);
     setTotalAnswerKeys(Object.keys(result.answerKeyMap).length);
     setDuplicateInPdfCount(result.duplicateInPdfCount);
+    setSkippedNumbers(result.skippedNumbers || []);
     setManualKeyMsg('');
     if (result.unmatchedCount > 0) {
       setShowKeyTool(true);
@@ -72,7 +79,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     }
     if (result.questions.length === 0) {
       setErrorMsg(
-        'No 4-option MCQs were detected. Open "View / Edit Extracted Text" below to check formatting (e.g. 1. Question, A-D options, and Answer Key at the end).'
+        'No 4-option MCQs were detected. Try "Re-Scan as Image (OCR)" below or open "View / Edit Extracted PDF Text" to check formatting.'
       );
     } else {
       setErrorMsg('');
@@ -84,16 +91,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     applyParseResult(result, raw);
   };
 
-  const handleApplyManualAnswerKey = () => {
-    setManualKeyMsg('');
-    if (!manualKeyText.trim()) {
-      setManualKeyMsg('Paste your Answer Key text first (e.g. 1. B, 2. C or 1 B  2 C or A, B, C, D).');
-      return;
-    }
-    const keyMap = parseAnswerKeyText(manualKeyText, {
-      allowWhitespacePairs: true,
-      allowSequentialLetters: true
-    });
+  const applyKeyMapToQuestions = (keyMap: Record<number, number>) => {
     const keysCount = Object.keys(keyMap).length;
     if (keysCount === 0) {
       setManualKeyMsg(
@@ -135,6 +133,70 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     );
   };
 
+  const handleApplyManualAnswerKey = () => {
+    setManualKeyMsg('');
+    if (!manualKeyText.trim()) {
+      setManualKeyMsg('Paste your Answer Key text first (e.g. 1. B, 2. C or 1 B  2 C or A, B, C, D).');
+      return;
+    }
+    const keyMap = parseAnswerKeyText(manualKeyText, {
+      allowWhitespacePairs: true,
+      allowSequentialLetters: true
+    });
+    applyKeyMapToQuestions(keyMap);
+  };
+
+  const handleKeyFileSelected = async (file: File | undefined) => {
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const isImg =
+      ['image/jpeg', 'image/png', 'image/webp'].includes(file.type.toLowerCase()) ||
+      /\.(jpe?g|png|webp)$/i.test(file.name);
+    if (!isPdf && !isImg) {
+      setManualKeyMsg('Please upload a PDF or image (.jpg, .png, .webp) containing the Answer Key.');
+      return;
+    }
+    setIsScanningKeyFile(true);
+    setManualKeyMsg('Reading Answer Key file...');
+    try {
+      const { keyMap, rawText } = await extractAnswerKeyFromFile(file, setManualKeyMsg);
+      if (rawText) {
+        setManualKeyText(rawText);
+      }
+      applyKeyMapToQuestions(keyMap);
+    } catch (err) {
+      console.error('Answer key file error:', err);
+      setManualKeyMsg('Could not read Answer Key file. Try pasting the key text instead.');
+    } finally {
+      setIsScanningKeyFile(false);
+      if (keyFileInputRef.current) keyFileInputRef.current.value = '';
+    }
+  };
+
+  const handleForceOcr = async () => {
+    const pdfFile = lastPdfFileRef.current;
+    if (!pdfFile || isReading) return;
+    setErrorMsg('');
+    setIsReading(true);
+    setReadingStatus('Re-scanning PDF pages as images (OCR)...');
+    setOcrEngine('none');
+    try {
+      const { result, rawPreviewText, ocrEngine: engine } = await ocrScannedPdfMcqs(
+        pdfFile,
+        setReadingStatus
+      );
+      setOcrEngine(engine);
+      applyParseResult(result, rawPreviewText);
+    } catch (err) {
+      console.error('Force OCR error:', err);
+      const msg = err instanceof Error ? err.message : '';
+      setErrorMsg(msg || 'OCR re-scan failed. Please check the PDF file.');
+    } finally {
+      setIsReading(false);
+      setReadingStatus('');
+    }
+  };
+
   const handleFilesSelected = async (fileList: FileList | File[] | null) => {
     const files = fileList ? Array.from(fileList) : [];
     if (files.length === 0) return;
@@ -174,20 +236,39 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setPageCount(0);
     setAnswerKeyFound(false);
     setTotalAnswerKeys(0);
+    setSkippedNumbers([]);
+    lastPdfFileRef.current = pdfFile ?? null;
 
     try {
       if (pdfFile) {
-        const { text, pageCount: pages } = await extractTextFromPdf(pdfFile);
+        const { text, pageCount: pages, pageTexts, scannedPageNumbers } =
+          await extractTextFromPdf(pdfFile);
         setPageCount(pages);
 
-        if (!text || text.trim().length < 20) {
-          // Automatically run OCR on scanned / image-only PDFs
+        if (scannedPageNumbers.length === pages || !text || text.trim().length < 20) {
+          // Automatically run full OCR on scanned / image-only PDFs
           const { result, rawPreviewText, ocrEngine: engine } = await ocrScannedPdfMcqs(
             pdfFile,
             setReadingStatus
           );
           setOcrEngine(engine);
           applyParseResult(result, rawPreviewText);
+          return;
+        }
+
+        if (scannedPageNumbers.length > 0) {
+          // Hybrid PDF: OCR only the blank/image pages (e.g. scanned Answer Key at the end)
+          const { pageTextByNumber, ocrEngine: engine } = await ocrSelectedPdfPages(
+            pdfFile,
+            scannedPageNumbers,
+            setReadingStatus
+          );
+          const mergedPages = pageTexts.map((existing, idx) => {
+            const ocrText = pageTextByNumber[idx + 1];
+            return ocrText !== undefined && ocrText.trim() ? ocrText : existing;
+          });
+          setOcrEngine(engine);
+          applyParsedText(mergedPages.filter(Boolean).join('\n\n'));
           return;
         }
 
@@ -232,12 +313,17 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setShowKeyTool(false);
     setShowUnmatchedOnly(false);
     setDuplicateInPdfCount(0);
+    setSkippedNumbers([]);
     setReadingStatus('');
     setOcrEngine('none');
     setErrorMsg('');
     setShowRawText(false);
+    lastPdfFileRef.current = null;
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
+    }
+    if (keyFileInputRef.current) {
+      keyFileInputRef.current.value = '';
     }
   };
 
@@ -350,7 +436,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
                 Click to upload or drag &amp; drop MCQ PDF or Paper Photo
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Supports text PDFs, scanned/image PDFs (auto OCR), &amp; Answer Key at the end
+                Supports 1-col, 2-col booklet, scanned/mixed PDFs (auto OCR), photos &amp; Answer Key at the end
               </p>
             </div>
           </div>
@@ -436,10 +522,23 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
                   : ''}
               </p>
             )}
+            {skippedNumbers.length > 0 && (
+              <p className="text-[11px] font-medium text-amber-900 bg-amber-100/70 border border-amber-300 rounded px-2 py-1 mt-1">
+                Skipped / needs check: Q{skippedNumbers.slice(0, 12).join(', Q')}
+                {skippedNumbers.length > 12 ? ` (+${skippedNumbers.length - 12} more)` : ''} (only 4-option MCQs imported)
+              </p>
+            )}
           </div>
 
-          {/* Quick Answer Key Paste / Auto-Match Tool */}
+          {/* Quick Answer Key Paste / Upload Tool */}
           <div className="border border-slate-200 rounded-lg bg-slate-50/70 overflow-hidden">
+            <input
+              ref={keyFileInputRef}
+              type="file"
+              accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => handleKeyFileSelected(e.target.files?.[0])}
+            />
             <button
               type="button"
               onClick={() => setShowKeyTool((prev) => !prev)}
@@ -447,7 +546,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
             >
               <span className="flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Paste Answer Key (Auto-Match All)</span>
+                <span>Paste or Upload Answer Key (Auto-Match All)</span>
               </span>
               {showKeyTool ? (
                 <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
@@ -461,7 +560,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
                   Paste your Answer Key in any format — e.g.{' '}
                   <code className="bg-slate-100 px-1 rounded">1. B  2. C  3. A</code>, table rows (
                   <code className="bg-slate-100 px-1 rounded">1 B  2 C</code>), or letters only (
-                  <code className="bg-slate-100 px-1 rounded">A, B, C, D...</code>).
+                  <code className="bg-slate-100 px-1 rounded">A, B, C, D...</code>) — or upload a separate Answer Key PDF/photo.
                 </p>
                 <textarea
                   rows={4}
@@ -470,14 +569,30 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
                   onChange={(e) => setManualKeyText(e.target.value)}
                   className="w-full p-2 text-[11px] font-mono rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
                 />
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={handleApplyManualAnswerKey}
-                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors shrink-0"
-                  >
-                    Apply Answer Key
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isScanningKeyFile}
+                      onClick={handleApplyManualAnswerKey}
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white text-xs font-semibold rounded-lg transition-colors shrink-0"
+                    >
+                      Apply Answer Key
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isScanningKeyFile}
+                      onClick={() => keyFileInputRef.current?.click()}
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors shrink-0"
+                    >
+                      {isScanningKeyFile ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>Upload Key (PDF / Photo)</span>
+                    </button>
+                  </div>
                   {manualKeyMsg && (
                     <span className="text-[11px] text-slate-700 leading-tight text-right">
                       {manualKeyMsg}
@@ -586,23 +701,38 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
         </div>
       )}
 
-      {/* Optional Raw Extracted Text Viewer / Re-parser */}
-      {extractedText && (
-        <div className="border-t border-slate-200 pt-2">
-          <button
-            type="button"
-            onClick={() => setShowRawText((prev) => !prev)}
-            className="w-full flex items-center justify-between text-[11px] font-semibold text-slate-600 hover:text-slate-900 py-1"
-          >
-            <span>View / Edit Extracted PDF Text</span>
-            {showRawText ? (
-              <ChevronUp className="w-3.5 h-3.5" />
+      {/* Optional Raw Extracted Text Viewer / Re-parser & Manual OCR Re-Scan */}
+      {(extractedText || (lastPdfFileRef.current && !isReading)) && (
+        <div className="border-t border-slate-200 pt-2 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            {extractedText ? (
+              <button
+                type="button"
+                onClick={() => setShowRawText((prev) => !prev)}
+                className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 py-1"
+              >
+                <span>View / Edit Extracted PDF Text</span>
+                {showRawText ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
             ) : (
-              <ChevronDown className="w-3.5 h-3.5" />
+              <span />
             )}
-          </button>
-          {showRawText && (
-            <div className="mt-2 space-y-2">
+            {lastPdfFileRef.current && !isReading && (
+              <button
+                type="button"
+                onClick={handleForceOcr}
+                className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md transition-colors shrink-0"
+              >
+                Re-Scan as Image (OCR)
+              </button>
+            )}
+          </div>
+          {showRawText && extractedText && (
+            <div className="space-y-2">
               <textarea
                 rows={7}
                 value={extractedText}

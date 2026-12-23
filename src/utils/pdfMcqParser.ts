@@ -16,6 +16,7 @@ export interface PdfMcqParseResult {
   matchedCount: number;
   unmatchedCount: number;
   duplicateInPdfCount: number;
+  skippedNumbers: number[];
   rawAnswerKeySnippet: string;
 }
 
@@ -415,7 +416,8 @@ function extractPageMcqsLayoutAware(
         else optBuckets[3].push(it);
       }
     } else if (isTwoByTwo) {
-      const splitY = (Math.min(mA.y, mB.y) + Math.max(mC.y, mD.y)) / 2 + 2;
+      // Wrapped lines of (A)/(B) extend downward toward row 2, so split just above (C)/(D)
+      const splitY = Math.max(mC.y, mD.y) + 5.5;
       const topColB = mB.x - 2;
       const botColD = mD.x - 2;
 
@@ -464,22 +466,128 @@ function extractPageMcqsLayoutAware(
 }
 
 /**
- * Extracts text from a PDF File in the browser, preserving column/grid MCQ structure
- * and filtering rotated watermarks and page footers so answer keys match cleanly.
+ * Detects a true 2-column newspaper/booklet exam page by checking for a clear vertical
+ * gutter near the middle (38%–62% of pageWidth) with numbered question anchors on BOTH sides.
+ * Returns [leftItems, rightItems] if 2-column layout is detected, otherwise null.
+ */
+function splitTwoColumnPageItems(
+  items: PositionedItem[],
+  pageWidth: number
+): [PositionedItem[], PositionedItem[]] | null {
+  if (items.length < 16 || pageWidth < 300) return null;
+
+  // Exclude header/footer furniture rows before analyzing column gutter
+  const rawRows = groupItemsIntoRows(items, 3.5);
+  const bodyItems: PositionedItem[] = [];
+  for (const row of rawRows) {
+    const rowText = joinRowItems(row, 16);
+    if (isHeaderFooterFurniture(rowText)) continue;
+    bodyItems.push(...row);
+  }
+  if (bodyItems.length < 16) return null;
+
+  // Search for the cleanest vertical gutter X in 42%..58% of pageWidth
+  const minX = pageWidth * 0.42;
+  const maxX = pageWidth * 0.58;
+  let bestSplitX = pageWidth * 0.5;
+  let bestCrossing = Infinity;
+
+  for (let x = minX; x <= maxX; x += 4) {
+    let crossing = 0;
+    for (const it of bodyItems) {
+      // Ignore very wide centered page title/instructions spanning almost full page
+      if (it.width > pageWidth * 0.65) continue;
+      if (it.x < x - 2 && it.endX > x + 2) {
+        crossing++;
+      }
+    }
+    if (crossing < bestCrossing) {
+      bestCrossing = crossing;
+      bestSplitX = x;
+    }
+  }
+
+  // Allow at most a few stray title/instruction spans crossing the gutter
+  if (bestCrossing > Math.max(2, Math.floor(bodyItems.length * 0.02))) {
+    return null;
+  }
+
+  const leftItems: PositionedItem[] = [];
+  const rightItems: PositionedItem[] = [];
+  for (const it of bodyItems) {
+    if (it.width > pageWidth * 0.65) {
+      // Keep full-width title above right/left? Skip only if it sits right at the top
+      continue;
+    }
+    const centerX = (it.x + it.endX) / 2;
+    if (centerX < bestSplitX) leftItems.push(it);
+    else rightItems.push(it);
+  }
+
+  if (leftItems.length < 8 || rightItems.length < 8) return null;
+
+  const countQuestionAnchors = (colItems: PositionedItem[]) => {
+    const colRows = groupItemsIntoRows(colItems, 4.0);
+    let minColX = Infinity;
+    for (const it of colItems) {
+      if (it.x < minColX) minColX = it.x;
+    }
+    let anchors = 0;
+    for (const r of colRows) {
+      r.sort((a, b) => a.x - b.x);
+      if (!r[0] || r[0].x > minColX + 65) continue;
+      const line = joinRowItems(r, 14);
+      if (/^(?:Q(?:uestion)?\.?\s*)?\d{1,3}\s*[\.\)\:\-]\s*\S+/i.test(line)) {
+        anchors++;
+      }
+    }
+    return anchors;
+  };
+
+  if (countQuestionAnchors(leftItems) < 2 || countQuestionAnchors(rightItems) < 2) {
+    return null;
+  }
+
+  return [leftItems, rightItems];
+}
+
+/**
+ * Extracts text from a single column/page of positioned items using layout-aware
+ * MCQ detection first, falling back to clean visual row grouping.
+ */
+function extractColumnItemsToText(items: PositionedItem[], columnWidth: number): string {
+  const structuredPage = extractPageMcqsLayoutAware(items, columnWidth);
+  if (structuredPage) return structuredPage;
+
+  const rows = groupItemsIntoRows(items, 3.5);
+  const lines = rows
+    .map((row) => joinRowItems(row, 16))
+    .filter((line) => line && !isHeaderFooterFurniture(line));
+  return lines.join('\n');
+}
+
+/**
+ * Extracts text from a PDF File in the browser, preserving 1-column, 2-column booklet,
+ * and 2x2/4-column option layouts, filtering rotated watermarks and page footers,
+ * and identifying any scanned/image-only pages for hybrid per-page OCR.
  */
 export async function extractTextFromPdf(file: File): Promise<{
   text: string;
   pageCount: number;
+  pageTexts: string[];
+  scannedPageNumbers: number[];
 }> {
   const arrayBuffer = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
   const pdf = await loadingTask.promise;
 
-  const pagesText: string[] = [];
+  const pageTexts: string[] = [];
+  const scannedPageNumbers: number[] = [];
 
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum);
     const viewport = page.getViewport({ scale: 1 });
+    const pageWidth = viewport.width || 612;
     const content = await page.getTextContent();
 
     const items: PositionedItem[] = [];
@@ -507,24 +615,35 @@ export async function extractTextFromPdf(file: File): Promise<{
       });
     }
 
-    // Try layout-aware MCQ column/grid extraction first
-    const structuredPage = extractPageMcqsLayoutAware(items, viewport.width || 612);
-    if (structuredPage) {
-      pagesText.push(structuredPage);
-      continue;
+    // Check for 2-column booklet layout first (reads full left column, then right column)
+    const twoCols = splitTwoColumnPageItems(items, pageWidth);
+    let pageResultText = '';
+    if (twoCols) {
+      const [leftItems, rightItems] = twoCols;
+      const minRightX = Math.min(...rightItems.map((it) => it.x));
+      const shiftedRight = rightItems.map((it) => ({
+        ...it,
+        x: Math.max(0, it.x - minRightX + 18),
+        endX: Math.max(0, it.endX - minRightX + 18)
+      }));
+      const leftText = extractColumnItemsToText(leftItems, pageWidth * 0.5);
+      const rightText = extractColumnItemsToText(shiftedRight, pageWidth * 0.5);
+      pageResultText = [leftText, rightText].filter(Boolean).join('\n\n');
+    } else {
+      pageResultText = extractColumnItemsToText(items, pageWidth);
     }
 
-    // Fallback: clean visual row grouping (used for Answer Key pages & standard single-column PDFs)
-    const rows = groupItemsIntoRows(items, 3.5);
-    const lines = rows
-      .map((row) => joinRowItems(row, 16))
-      .filter((line) => line && !isHeaderFooterFurniture(line));
-    pagesText.push(lines.join('\n'));
+    pageTexts.push(pageResultText);
+    if (pageResultText.replace(/\s+/g, '').length < 25) {
+      scannedPageNumbers.push(pageNum);
+    }
   }
 
   return {
-    text: pagesText.join('\n\n'),
-    pageCount: pdf.numPages
+    text: pageTexts.filter(Boolean).join('\n\n'),
+    pageCount: pdf.numPages,
+    pageTexts,
+    scannedPageNumbers
   };
 }
 
@@ -539,10 +658,18 @@ const LETTER_TO_INDEX: Record<string, number> = {
   '4': 3
 };
 
+const ROMAN_TO_LABEL: Record<string, 'A' | 'B' | 'C' | 'D'> = {
+  i: 'A',
+  ii: 'B',
+  iii: 'C',
+  iv: 'D'
+};
+
 /**
  * Splits a single line containing multiple inline options such as:
  * "A) Cat   B) Dog   C) Bird   D) Fish"
- * or "(A)Cat  (B)Dog  (C)Bird  (D)Fish" (even with no space after closing parenthesis).
+ * "(A)Cat  (B)Dog  (C)Bird  (D)Fish" (even with no space after closing parenthesis),
+ * or Roman numerals: "(i) Cat  (ii) Dog  (iii) Bird  (iv) Fish".
  */
 function extractInlineOptions(line: string): { label: string; text: string }[] {
   const markerRegex =
@@ -556,6 +683,22 @@ function extractInlineOptions(line: string): { label: string; text: string }[] {
       index: m.index,
       end: markerRegex.lastIndex
     });
+  }
+
+  // Fallback: Roman numeral option markers like "(i) ... (ii) ... (iii) ... (iv) ..."
+  if (matches.length === 0) {
+    const romanRegex =
+      /(?:^|\s{2,}|\s+(?=[\(\[](?:iii|ii|iv|i)[\)\]]|(?:iii|ii|iv|i)[\)\.]\s))[\(\[]?(iii|ii|iv|i)[\)\.\]]\s*/gi;
+    while ((m = romanRegex.exec(line)) !== null) {
+      const mapped = ROMAN_TO_LABEL[m[1].toLowerCase()];
+      if (mapped) {
+        matches.push({
+          label: mapped,
+          index: m.index,
+          end: romanRegex.lastIndex
+        });
+      }
+    }
   }
 
   if (matches.length === 0) return [];
@@ -859,6 +1002,7 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
       matchedCount: 0,
       unmatchedCount: 0,
       duplicateInPdfCount: 0,
+      skippedNumbers: [],
       rawAnswerKeySnippet: ''
     };
   }
@@ -945,6 +1089,7 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
   // Step 2: Parse MCQs from the question section (and deduplicate repeated questions in the PDF)
   const parsed: ParsedPdfQuestion[] = [];
   const seenQuestionKeys = new Set<string>();
+  const skippedNumbersSet = new Set<number>();
   let duplicateInPdfCount = 0;
   let current: {
     questionNumber: number;
@@ -962,7 +1107,7 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
         .trim()
         .slice(0, 1000);
       const cleanOpts = current.options.map((o) =>
-        o.replace(/\s+/g, ' ').trim().slice(0, 400)
+        (o || '').replace(/\s+/g, ' ').trim().slice(0, 400)
       );
 
       if (qText.length >= 3 && cleanOpts.every((o) => o.length > 0)) {
@@ -992,7 +1137,12 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
             answerSource
           });
         }
+      } else {
+        skippedNumbersSet.add(current.questionNumber);
       }
+    } else if (current.options.length > 0) {
+      // Had some options (1–3) so it looked like an MCQ but couldn't get all 4 cleanly
+      skippedNumbersSet.add(current.questionNumber);
     }
     current = null;
   };
@@ -1022,9 +1172,9 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
         const optIdx = LETTER_TO_INDEX[opt.label];
         if (optIdx === undefined) continue;
         let optText = opt.text.replace(/\*\*/g, '').trim();
-        if (/\*\s*$|\(correct\)/i.test(optText)) {
+        if (/\*\s*$|\(correct\)|[✓✔☑]/i.test(optText)) {
           current.inlineCorrectIndex = optIdx;
-          optText = optText.replace(/\*\s*$|\(correct\)/gi, '').trim();
+          optText = optText.replace(/\*\s*$|\(correct\)|[✓✔☑]/gi, '').trim();
         }
         // Place by letter index when sequential/missing, or append cleanly
         if (optIdx === current.options.length && current.options.length < 4) {
@@ -1094,6 +1244,7 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
 
   const matchedCount = parsed.filter((q) => q.answerSource !== 'unmatched').length;
   const unmatchedCount = parsed.length - matchedCount;
+  const skippedNumbers = Array.from(skippedNumbersSet).sort((a, b) => a - b);
 
   return {
     questions: parsed,
@@ -1102,6 +1253,7 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
     matchedCount,
     unmatchedCount,
     duplicateInPdfCount,
+    skippedNumbers,
     rawAnswerKeySnippet
   };
 }
@@ -1138,6 +1290,7 @@ export async function renderPdfPagesToImages(
   options?: {
     maxWidth?: number;
     quality?: number;
+    pageNumbers?: number[];
     onProgress?: (done: number, total: number) => void;
   }
 ): Promise<{ images: OcrImageItem[]; pageCount: number }> {
@@ -1147,8 +1300,16 @@ export async function renderPdfPagesToImages(
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
   const pdf = await loadingTask.promise;
 
+  const targetPages =
+    options?.pageNumbers && options.pageNumbers.length > 0
+      ? options.pageNumbers
+          .filter((n) => n >= 1 && n <= pdf.numPages)
+          .sort((a, b) => a - b)
+      : Array.from({ length: pdf.numPages }, (_, i) => i + 1);
+
   const images: OcrImageItem[] = [];
-  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+  for (let idx = 0; idx < targetPages.length; idx++) {
+    const pageNum = targetPages[idx];
     const page = await pdf.getPage(pageNum);
     const baseViewport = page.getViewport({ scale: 1 });
     const targetScale = Math.min(3.0, Math.max(1.6, maxWidth / Math.max(baseViewport.width, 1)));
@@ -1178,7 +1339,7 @@ export async function renderPdfPagesToImages(
 
     canvas.width = 0;
     canvas.height = 0;
-    options?.onProgress?.(pageNum, pdf.numPages);
+    options?.onProgress?.(idx + 1, targetPages.length);
   }
 
   return { images, pageCount: pdf.numPages };
@@ -1280,6 +1441,7 @@ function buildOcrParseResult(
       matchedCount,
       unmatchedCount,
       duplicateInPdfCount,
+      skippedNumbers: [],
       rawAnswerKeySnippet
     },
     rawPreviewText: previewSections.join('\n\n')
@@ -1895,7 +2057,7 @@ function extractPageMcqsOcrAware(
           else optBuckets[3].push(it);
         }
       } else if (isTwoByTwo) {
-        const splitY = (Math.min(mA.y, mB.y) + Math.max(mC.y, mD.y)) / 2 + 2;
+        const splitY = Math.max(mC.y, mD.y) + 6;
         const topColB = mB.x - 3;
         const botColD = mD.x - 3;
         for (const it of optionBandItems) {
@@ -1992,14 +2154,15 @@ function extractPageMcqsOcrAware(
 }
 
 /**
- * Runs genuine client-side Tesseract.js OCR (zero API key required) when /api/ocr-mcqs
- * is unavailable or unconfigured. Strips watermarks, decodes checkerboard black/white
- * Answer Key tables, and feeds word bounding boxes into the OCR-aware MCQ extractor.
+ * Runs genuine client-side Tesseract.js OCR (zero API key required) and returns
+ * per-page extracted text aligned to `images`. Handles watermark removal,
+ * checkerboard black/white Answer Key tables, and 2-column / 4-column MCQ layouts.
  */
-async function ocrImagesWithTesseract(
+async function ocrImagesToRawPages(
   images: OcrImageItem[],
-  onProgress?: (status: string) => void
-): Promise<{ result: PdfMcqParseResult; rawPreviewText: string }> {
+  onProgress?: (status: string) => void,
+  options?: { treatAsAnswerKey?: boolean }
+): Promise<string[]> {
   onProgress?.('Loading local browser OCR engine...');
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng');
@@ -2008,8 +2171,27 @@ async function ocrImagesWithTesseract(
   try {
     for (let i = 0; i < images.length; i++) {
       const img = images[i];
-      onProgress?.(`Running browser OCR on page ${i + 1} of ${images.length}...`);
+      const displayNum = img.pageNumber ?? i + 1;
+      onProgress?.(
+        images.length === 1
+          ? `Running browser OCR on page ${displayNum}...`
+          : `Running browser OCR on page ${i + 1} of ${images.length}...`
+      );
       const dataUrl = `data:${img.mimeType};base64,${img.data}`;
+
+      // When reading a dedicated Answer Key file/image, try checkerboard table cleanup first
+      if (options?.treatAsAnswerKey) {
+        const cleanedTableUrl = await cleanCheckerboardAnswerTableToDataUrl(dataUrl);
+        if (cleanedTableUrl) {
+          const tableOut = await worker.recognize(cleanedTableUrl);
+          const cleanedKeyText = normalizeOcrAnswerKeyText(
+            normalizePdfText(tableOut.data.text || '')
+          );
+          pagesText.push(`Multiple Choice Correct Answers\n${cleanedKeyText}`);
+          continue;
+        }
+      }
+
       const { cleanedDataUrl, width, height } = await preprocessImageDataUrl(dataUrl, false);
 
       // Recognize with word bounding boxes (blocks enabled in tesseract.js v5–v7)
@@ -2019,12 +2201,13 @@ async function ocrImagesWithTesseract(
       const pageTextRaw = normalizePdfText(ocrData.text || '');
 
       const isAnswerPage =
+        options?.treatAsAnswerKey ||
         /multiple\s+choice\s+(?:correct\s+)?answers?|answer\s*key|answers?\s*sheet/i.test(
           pageTextRaw.slice(0, 260)
         );
 
       if (isAnswerPage) {
-        onProgress?.(`Reading Answer Key table on page ${i + 1}...`);
+        onProgress?.(`Reading Answer Key table on page ${displayNum}...`);
         const cleanedTableUrl = await cleanCheckerboardAnswerTableToDataUrl(dataUrl);
         if (cleanedTableUrl) {
           const tableOut = await worker.recognize(cleanedTableUrl);
@@ -2072,9 +2255,85 @@ async function ocrImagesWithTesseract(
     await worker.terminate();
   }
 
+  return pagesText;
+}
+
+async function ocrImagesWithTesseract(
+  images: OcrImageItem[],
+  onProgress?: (status: string) => void
+): Promise<{ result: PdfMcqParseResult; rawPreviewText: string }> {
+  const pagesText = await ocrImagesToRawPages(images, onProgress);
   const combinedText = pagesText.join('\n\n').trim();
   const result = parsePdfMcqsWithAnswerKey(combinedText);
   return { result, rawPreviewText: combinedText };
+}
+
+/**
+ * Runs OCR on ONLY the specified PDF pages (used for hybrid mixed text+scanned PDFs,
+ * e.g. text MCQs on pages 1–7 + scanned Answer Key table on page 8).
+ */
+export async function ocrSelectedPdfPages(
+  file: File,
+  pageNumbers: number[],
+  onProgress?: (status: string) => void
+): Promise<{ pageTextByNumber: Record<number, string>; ocrEngine: 'cloud' | 'local' }> {
+  const cleanPageNums = Array.from(new Set(pageNumbers)).sort((a, b) => a - b);
+  if (cleanPageNums.length === 0) {
+    return { pageTextByNumber: {}, ocrEngine: 'local' };
+  }
+
+  onProgress?.(
+    `Mixed PDF detected — scanning ${cleanPageNums.length} image page${cleanPageNums.length === 1 ? '' : 's'} with OCR...`
+  );
+  const { images } = await renderPdfPagesToImages(file, {
+    maxWidth: 2200,
+    quality: 0.88,
+    pageNumbers: cleanPageNums,
+    onProgress: (done, total) => {
+      onProgress?.(`Preparing image page ${done} of ${total} for OCR...`);
+    }
+  });
+
+  const batchSize = 2;
+  const allQuestions: OcrApiQuestion[] = [];
+  const allAnswers: OcrApiAnswerEntry[] = [];
+  let useLocal = false;
+
+  for (let i = 0; i < images.length; i += batchSize) {
+    const batch = images.slice(i, i + batchSize);
+    onProgress?.(
+      `Scanning image page${batch.length > 1 ? 's' : ''} ${batch
+        .map((b) => b.pageNumber)
+        .join(', ')} with OCR...`
+    );
+    const { status, payload, backendUnavailable } = await postOcrBatch(batch);
+    if (backendUnavailable && i === 0) {
+      useLocal = true;
+      break;
+    }
+    if (status < 200 || status >= 300) {
+      throw new Error(payload.error || `OCR request failed (HTTP ${status}).`);
+    }
+    if (Array.isArray(payload.questions)) allQuestions.push(...payload.questions);
+    if (Array.isArray(payload.answerKey)) allAnswers.push(...payload.answerKey);
+  }
+
+  const pageTextByNumber: Record<number, string> = {};
+  if (useLocal) {
+    const rawPages = await ocrImagesToRawPages(images, onProgress);
+    images.forEach((img, idx) => {
+      if (img.pageNumber) {
+        pageTextByNumber[img.pageNumber] = rawPages[idx] || '';
+      }
+    });
+    return { pageTextByNumber, ocrEngine: 'local' };
+  }
+
+  const { rawPreviewText } = buildOcrParseResult(allQuestions, allAnswers);
+  if (cleanPageNums.length > 0) {
+    pageTextByNumber[cleanPageNums[0]] = rawPreviewText;
+  }
+  return { pageTextByNumber, ocrEngine: 'cloud' };
 }
 
 /**
@@ -2202,4 +2461,116 @@ export async function ocrImageFilesMcqs(
   const { result, rawPreviewText } = buildOcrParseResult(allQuestions, allAnswers);
   return { result, pageCount: images.length, rawPreviewText, ocrEngine: 'cloud' };
 }
+
+/**
+ * Extracts an Answer Key map from a separate uploaded PDF or image file
+ * (.pdf, .jpg, .png, .webp), automatically running OCR and checkerboard table
+ * cleanup if the file is scanned or photo-based.
+ */
+export async function extractAnswerKeyFromFile(
+  file: File,
+  onProgress?: (status: string) => void
+): Promise<{
+  keyMap: Record<number, number>;
+  rawText: string;
+  ocrEngine: 'none' | 'cloud' | 'local';
+}> {
+  const isPdf =
+    file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+  if (isPdf) {
+    onProgress?.('Reading Answer Key PDF...');
+    const { text, scannedPageNumbers, pageCount } = await extractTextFromPdf(file);
+    if (text.trim().length >= 10) {
+      const textMap = parseAnswerKeyText(text, {
+        allowWhitespacePairs: true,
+        allowSequentialLetters: true
+      });
+      if (Object.keys(textMap).length > 0 && scannedPageNumbers.length === 0) {
+        return { keyMap: textMap, rawText: text.trim(), ocrEngine: 'none' };
+      }
+    }
+
+    // Scanned PDF (or text extraction yielded 0 keys) — run OCR on the pages
+    onProgress?.('Scanning Answer Key PDF with OCR...');
+    const pagesToScan =
+      scannedPageNumbers.length > 0 && scannedPageNumbers.length < pageCount
+        ? scannedPageNumbers
+        : undefined;
+    const { images } = await renderPdfPagesToImages(file, {
+      maxWidth: 2200,
+      quality: 0.88,
+      pageNumbers: pagesToScan,
+      onProgress: (done, total) => {
+        onProgress?.(`Preparing Answer Key page ${done} of ${total}...`);
+      }
+    });
+
+    const { status, payload, backendUnavailable } = await postOcrBatch(images.slice(0, 4));
+    if (!backendUnavailable && status >= 200 && status < 300) {
+      const cloudMap: Record<number, number> = {};
+      for (const entry of payload.answerKey ?? []) {
+        const letter = (entry.answer || '').replace(/[^A-Da-d]/g, '').toUpperCase();
+        const idx = LETTER_TO_INDEX[letter];
+        if (entry.questionNumber >= 1 && entry.questionNumber <= 500 && idx !== undefined) {
+          cloudMap[entry.questionNumber] = idx;
+        }
+      }
+      if (Object.keys(cloudMap).length > 0) {
+        const snippet = Object.keys(cloudMap)
+          .map(Number)
+          .sort((a, b) => a - b)
+          .map((n) => `${n}. ${OPTION_ORDER[cloudMap[n]]}`)
+          .join('  ');
+        return { keyMap: cloudMap, rawText: snippet, ocrEngine: 'cloud' };
+      }
+    }
+
+    const rawPages = await ocrImagesToRawPages(images, onProgress, {
+      treatAsAnswerKey: true
+    });
+    const combinedRaw = [text.trim(), ...rawPages].filter(Boolean).join('\n\n');
+    const localMap = parseAnswerKeyText(normalizeOcrAnswerKeyText(combinedRaw), {
+      allowWhitespacePairs: true,
+      allowSequentialLetters: true
+    });
+    return { keyMap: localMap, rawText: combinedRaw.trim(), ocrEngine: 'local' };
+  }
+
+  // Image file (.jpg, .png, .webp)
+  onProgress?.('Preparing Answer Key image for OCR...');
+  const imgItem = await fileToBase64Image(file);
+  imgItem.pageNumber = 1;
+
+  const { status, payload, backendUnavailable } = await postOcrBatch([imgItem]);
+  if (!backendUnavailable && status >= 200 && status < 300) {
+    const cloudMap: Record<number, number> = {};
+    for (const entry of payload.answerKey ?? []) {
+      const letter = (entry.answer || '').replace(/[^A-Da-d]/g, '').toUpperCase();
+      const idx = LETTER_TO_INDEX[letter];
+      if (entry.questionNumber >= 1 && entry.questionNumber <= 500 && idx !== undefined) {
+        cloudMap[entry.questionNumber] = idx;
+      }
+    }
+    if (Object.keys(cloudMap).length > 0) {
+      const snippet = Object.keys(cloudMap)
+        .map(Number)
+        .sort((a, b) => a - b)
+        .map((n) => `${n}. ${OPTION_ORDER[cloudMap[n]]}`)
+        .join('  ');
+      return { keyMap: cloudMap, rawText: snippet, ocrEngine: 'cloud' };
+    }
+  }
+
+  const rawPages = await ocrImagesToRawPages([imgItem], onProgress, {
+    treatAsAnswerKey: true
+  });
+  const combinedRaw = rawPages.join('\n\n').trim();
+  const localMap = parseAnswerKeyText(normalizeOcrAnswerKeyText(combinedRaw), {
+    allowWhitespacePairs: true,
+    allowSequentialLetters: true
+  });
+  return { keyMap: localMap, rawText: combinedRaw, ocrEngine: 'local' };
+}
+
 
