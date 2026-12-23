@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   FileText,
+  KeyRound,
   Loader2,
   Trash2,
   Upload,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   extractTextFromPdf,
+  parseAnswerKeyText,
   parsePdfMcqsWithAnswerKey,
   type ParsedPdfQuestion
 } from '../utils/pdfMcqParser';
@@ -41,6 +43,10 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
   const [parsedQuestions, setParsedQuestions] = useState<ParsedPdfQuestion[]>([]);
   const [answerKeyFound, setAnswerKeyFound] = useState(false);
   const [totalAnswerKeys, setTotalAnswerKeys] = useState(0);
+  const [manualKeyText, setManualKeyText] = useState('');
+  const [manualKeyMsg, setManualKeyMsg] = useState('');
+  const [showKeyTool, setShowKeyTool] = useState(false);
+  const [showUnmatchedOnly, setShowUnmatchedOnly] = useState(false);
 
   const applyParsedText = (raw: string) => {
     const result = parsePdfMcqsWithAnswerKey(raw);
@@ -48,6 +54,13 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setParsedQuestions(result.questions);
     setAnswerKeyFound(result.answerKeyFound);
     setTotalAnswerKeys(Object.keys(result.answerKeyMap).length);
+    setManualKeyMsg('');
+    if (result.unmatchedCount > 0) {
+      setShowKeyTool(true);
+    } else {
+      setShowKeyTool(false);
+      setShowUnmatchedOnly(false);
+    }
     if (result.questions.length === 0) {
       setErrorMsg(
         'No 4-option MCQs were detected in this PDF. Open "View / Edit Extracted Text" below to check formatting (e.g. 1. Question, A-D options, and Answer Key at the end).'
@@ -55,6 +68,57 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     } else {
       setErrorMsg('');
     }
+  };
+
+  const handleApplyManualAnswerKey = () => {
+    setManualKeyMsg('');
+    if (!manualKeyText.trim()) {
+      setManualKeyMsg('Paste your Answer Key text first (e.g. 1. B, 2. C or 1 B  2 C or A, B, C, D).');
+      return;
+    }
+    const keyMap = parseAnswerKeyText(manualKeyText, {
+      allowWhitespacePairs: true,
+      allowSequentialLetters: true
+    });
+    const keysCount = Object.keys(keyMap).length;
+    if (keysCount === 0) {
+      setManualKeyMsg(
+        'No answers detected. Use formats like: "1. B, 2. C", "1 B  2 C", table rows, or "A, B, C, D".'
+      );
+      return;
+    }
+
+    let appliedCount = 0;
+    const updatedByNum = parsedQuestions.map((q) => {
+      const mapped = keyMap[q.questionNumber];
+      if (mapped !== undefined) {
+        appliedCount++;
+        return { ...q, correctIndex: mapped, answerSource: 'answer_key' as const };
+      }
+      return q;
+    });
+
+    // If numbered matching hit 0, fall back to sequential position (1..N)
+    let finalList = updatedByNum;
+    if (appliedCount === 0 && keyMap[1] !== undefined) {
+      finalList = parsedQuestions.map((q, idx) => {
+        const mapped = keyMap[idx + 1];
+        if (mapped !== undefined) {
+          appliedCount++;
+          return { ...q, correctIndex: mapped, answerSource: 'answer_key' as const };
+        }
+        return q;
+      });
+    }
+
+    setParsedQuestions(finalList);
+    setAnswerKeyFound(true);
+    setTotalAnswerKeys(keysCount);
+    setManualKeyMsg(
+      appliedCount > 0
+        ? `Matched ${appliedCount} of ${parsedQuestions.length} MCQs from your Answer Key.`
+        : `Found ${keysCount} keys, but question numbers did not match. Check numbering (1–${parsedQuestions.length}).`
+    );
   };
 
   const handleFileSelected = async (file: File | null) => {
@@ -113,6 +177,10 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setParsedQuestions([]);
     setAnswerKeyFound(false);
     setTotalAnswerKeys(0);
+    setManualKeyText('');
+    setManualKeyMsg('');
+    setShowKeyTool(false);
+    setShowUnmatchedOnly(false);
     setErrorMsg('');
     setShowRawText(false);
     if (fileInputRef.current) {
@@ -154,6 +222,9 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     (q) => q.answerSource !== 'unmatched'
   ).length;
   const unmatchedCount = parsedQuestions.length - matchedCount;
+  const visibleQuestions = parsedQuestions
+    .map((q, originalIndex) => ({ q, originalIndex }))
+    .filter(({ q }) => (!showUnmatchedOnly ? true : q.answerSource === 'unmatched'));
 
   return (
     <div className="space-y-4">
@@ -281,9 +352,75 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
             </p>
           </div>
 
+          {/* Quick Answer Key Paste / Auto-Match Tool */}
+          <div className="border border-slate-200 rounded-lg bg-slate-50/70 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowKeyTool((prev) => !prev)}
+              className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors"
+            >
+              <span className="flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Paste Answer Key (Auto-Match All)</span>
+              </span>
+              {showKeyTool ? (
+                <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+              )}
+            </button>
+            {showKeyTool && (
+              <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-200 bg-white">
+                <p className="text-[11px] text-slate-500 leading-snug">
+                  Paste your Answer Key in any format — e.g.{' '}
+                  <code className="bg-slate-100 px-1 rounded">1. B  2. C  3. A</code>, table rows (
+                  <code className="bg-slate-100 px-1 rounded">1 B  2 C</code>), or letters only (
+                  <code className="bg-slate-100 px-1 rounded">A, B, C, D...</code>).
+                </p>
+                <textarea
+                  rows={4}
+                  placeholder={`1. B   2. C   3. A   4. D\nOR\n1 B  2 C  3 A  4 D\nOR\nB, C, A, D, ...`}
+                  value={manualKeyText}
+                  onChange={(e) => setManualKeyText(e.target.value)}
+                  className="w-full p-2 text-[11px] font-mono rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleApplyManualAnswerKey}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors shrink-0"
+                  >
+                    Apply Answer Key
+                  </button>
+                  {manualKeyMsg && (
+                    <span className="text-[11px] text-slate-700 leading-tight text-right">
+                      {manualKeyMsg}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Filter Bar for Large Question Lists */}
+          {unmatchedCount > 0 && parsedQuestions.length > 5 && (
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-500">
+                Showing {visibleQuestions.length} of {parsedQuestions.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowUnmatchedOnly((prev) => !prev)}
+                className="font-semibold text-indigo-700 hover:underline"
+              >
+                {showUnmatchedOnly ? 'Show All MCQs' : `Show Unmatched Only (${unmatchedCount})`}
+              </button>
+            </div>
+          )}
+
           {/* Scrollable Preview of Parsed MCQs */}
           <div className="max-h-72 overflow-y-auto divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white pr-1">
-            {parsedQuestions.map((q, qIdx) => (
+            {visibleQuestions.map(({ q, originalIndex: qIdx }) => (
               <div key={`${q.questionNumber}-${qIdx}`} className="p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <p className="text-xs font-semibold text-slate-900 leading-snug">
