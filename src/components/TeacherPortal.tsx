@@ -25,6 +25,7 @@ import {
 import { formatTime, ParsedMcq } from '../utils/examHelpers';
 import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
+import { AiPasteMcqPanel } from './AiPasteMcqPanel';
 import type {
   ExamResult,
   LoggedInAdmin,
@@ -101,7 +102,7 @@ interface TeacherPortalProps {
   setAiPasteText: (val: string) => void;
   aiParsedPreview: ParsedMcq[];
   handleImportAiQuestions: (e: React.FormEvent) => void;
-  handleImportParsedQuestions: (items: ParsedMcq[]) => Promise<void>;
+  handleImportParsedQuestions: (items: ParsedMcq[], sourceLabel?: string) => Promise<void>;
   newQText: string;
   setNewQText: (val: string) => void;
   newQOptions: string[];
@@ -1148,36 +1149,18 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
               </div>
 
               {qEntryMode === 'ai' ? (
-                <form onSubmit={handleImportAiQuestions} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Paste ChatGPT / Gemini MCQs
-                    </label>
-                    <textarea
-                      rows={8}
-                      placeholder={`1. What does SQL stand for?\nA) Simple Query Language\nB) Structured Query Language\nC) System Query Logic\nD) Standard Question List\nAnswer: B`}
-                      value={aiPasteText}
-                      onChange={(e) => setAiPasteText(e.target.value)}
-                      className="w-full p-3 text-xs font-mono rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
-                  </div>
-
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs flex items-center justify-between">
-                    <span className="text-slate-600">Detected valid MCQs:</span>
-                    <span className="font-mono font-bold text-indigo-700 tabular-nums">
-                      {aiParsedPreview.length} Questions
-                    </span>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={aiParsedPreview.length === 0}
-                    className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Upload className="w-4 h-4" />
-                    <span>Import {aiParsedPreview.length} MCQs</span>
-                  </button>
-                </form>
+                <AiPasteMcqPanel
+                  value={aiPasteText}
+                  onChange={setAiPasteText}
+                  hasTopic={Boolean(targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic)}
+                  existingQuestions={scopedQuestions
+                    .filter((q) => {
+                      const chosen = (targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic).toLowerCase();
+                      return chosen && (q.topic || '').trim().toLowerCase() === chosen;
+                    })
+                    .map((q) => q.question)}
+                  onImportQuestions={(items) => handleImportParsedQuestions(items, 'AI Paste MCQs')}
+                />
               ) : qEntryMode === 'pdf' ? (
                 <PdfMcqUploader
                   hasTopic={Boolean(targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic)}
@@ -1187,7 +1170,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                       return chosen && (q.topic || '').trim().toLowerCase() === chosen;
                     })
                     .map((q) => q.question)}
-                  onImportQuestions={handleImportParsedQuestions}
+                  onImportQuestions={(items) => handleImportParsedQuestions(items, 'PDF MCQs')}
                 />
               ) : (
                 <form onSubmit={handleAddSingleQuestion} className="space-y-3">

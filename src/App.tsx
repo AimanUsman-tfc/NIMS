@@ -3721,7 +3721,9 @@ export default function App() {
             setAiPasteText={setAiPasteText}
             aiParsedPreview={aiParsedPreview}
             handleImportAiQuestions={handleImportAiQuestions}
-            handleImportParsedQuestions={(items) => handleImportParsedQuestions(items, 'PDF MCQs')}
+            handleImportParsedQuestions={(items, sourceLabel = 'MCQs') =>
+              handleImportParsedQuestions(items, sourceLabel)
+            }
             newQText={newQText}
             setNewQText={setNewQText}
             newQOptions={newQOptions}
@@ -3835,7 +3837,9 @@ export default function App() {
             setAiPasteText={setAiPasteText}
             aiParsedPreview={aiParsedPreview}
             handleImportAiQuestions={handleImportAiQuestions}
-            handleImportParsedQuestions={(items) => handleImportParsedQuestions(items, 'PDF MCQs')}
+            handleImportParsedQuestions={(items, sourceLabel = 'MCQs') =>
+              handleImportParsedQuestions(items, sourceLabel)
+            }
             newQText={newQText}
             setNewQText={setNewQText}
             newQOptions={newQOptions}

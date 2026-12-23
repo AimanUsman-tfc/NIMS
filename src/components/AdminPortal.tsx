@@ -33,6 +33,7 @@ import {
 import { formatTime, ParsedMcq } from '../utils/examHelpers';
 import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
+import { AiPasteMcqPanel } from './AiPasteMcqPanel';
 import type {
   AdminTab,
   ExamResult,
@@ -140,7 +141,7 @@ interface AdminPortalProps {
   setAiPasteText: (val: string) => void;
   aiParsedPreview: ParsedMcq[];
   handleImportAiQuestions: (e: React.FormEvent) => void;
-  handleImportParsedQuestions: (items: ParsedMcq[]) => Promise<void>;
+  handleImportParsedQuestions: (items: ParsedMcq[], sourceLabel?: string) => Promise<void>;
   newQText: string;
   setNewQText: (val: string) => void;
   newQOptions: string[];
@@ -1607,48 +1608,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
               </div>
 
               {qEntryMode === 'ai' ? (
-                <form onSubmit={handleImportAiQuestions} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Paste Directly from ChatGPT or Gemini
-                    </label>
-                    <p className="text-xs text-slate-500 mb-2">
-                      Include options (A–D) and <code className="bg-slate-100 px-1 rounded">Answer: B</code>.
-                    </p>
-                    <textarea
-                      rows={7}
-                      required
-                      placeholder={`1. Which protocol is used to send emails?\nA) HTTP\nB) SMTP\nC) FTP\nD) SNMP\nAnswer: B`}
-                      value={aiPasteText}
-                      onChange={(e) => setAiPasteText(e.target.value)}
-                      className="w-full p-3 text-xs font-mono rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
-                  </div>
-
-                  {aiParsedPreview.length > 0 && (
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900">
-                      <p className="font-semibold flex items-center gap-1.5 mb-1">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        <span>
-                          Detected {aiParsedPreview.length} Valid MCQ
-                          {aiParsedPreview.length > 1 ? 's' : ''}
-                        </span>
-                      </p>
-                      <p className="text-emerald-800 truncate">
-                        Sample: {aiParsedPreview[0].question} (Ans:{' '}
-                        {['A', 'B', 'C', 'D'][aiParsedPreview[0].correctIndex]})
-                      </p>
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Upload className="w-4 h-4" />
-                    <span>Import {aiParsedPreview.length || ''} AI Questions</span>
-                  </button>
-                </form>
+                <AiPasteMcqPanel
+                  value={aiPasteText}
+                  onChange={setAiPasteText}
+                  hasTopic={Boolean(targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic)}
+                  existingQuestions={scopedQuestions
+                    .filter((q) => {
+                      const chosen = (targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic).toLowerCase();
+                      return chosen && (q.topic || '').trim().toLowerCase() === chosen;
+                    })
+                    .map((q) => q.question)}
+                  onImportQuestions={(items) => handleImportParsedQuestions(items, 'AI Paste MCQs')}
+                />
               ) : qEntryMode === 'pdf' ? (
                 <PdfMcqUploader
                   hasTopic={Boolean(targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic)}
@@ -1658,7 +1629,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                       return chosen && (q.topic || '').trim().toLowerCase() === chosen;
                     })
                     .map((q) => q.question)}
-                  onImportQuestions={handleImportParsedQuestions}
+                  onImportQuestions={(items) => handleImportParsedQuestions(items, 'PDF MCQs')}
                 />
               ) : (
                 <form onSubmit={handleAddSingleQuestion} className="space-y-4">
