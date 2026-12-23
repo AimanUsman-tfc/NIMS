@@ -38,7 +38,7 @@ import {
   handleFirestoreError
 } from './firebase';
 import { COOLDOWN_MS, INITIAL_QUESTIONS, INITIAL_TEST_ROOMS } from './data/seedData';
-import { formatTime, parseAiMcqText, sha256Hex, shuffleArray } from './utils/examHelpers';
+import { formatTime, parseAiMcqText, ParsedMcq, sha256Hex, shuffleArray } from './utils/examHelpers';
 import { StudentPortal } from './components/StudentPortal';
 import { TeacherPortal } from './components/TeacherPortal';
 import { AdminPortal } from './components/AdminPortal';
@@ -216,7 +216,7 @@ export default function App() {
   const [filterInstructorKey, setFilterInstructorKey] = useState('ALL');
 
   // Admin: Question Bank & Smart AI Paste
-  const [qEntryMode, setQEntryMode] = useState<'ai' | 'single'>('ai');
+  const [qEntryMode, setQEntryMode] = useState<'ai' | 'pdf' | 'single'>('ai');
   const [targetTopic, setTargetTopic] = useState('');
   const [customTopicInput, setCustomTopicInput] = useState('');
   const [aiPasteText, setAiPasteText] = useState('');
@@ -2662,20 +2662,19 @@ export default function App() {
     );
   };
 
-  const handleImportAiQuestions = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleImportParsedQuestions = async (items: ParsedMcq[], sourceLabel = 'MCQs') => {
     const chosenTopic = targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic;
     if (!chosenTopic) {
       showToast('Please select or enter a Subject Topic.', 'error');
       return;
     }
-    if (aiParsedPreview.length === 0) {
-      showToast('No valid MCQs detected. Check the pasted format.', 'error');
+    if (items.length === 0) {
+      showToast('No valid MCQs detected. Check the format and try again.', 'error');
       return;
     }
 
     const createdItems: Question[] = [];
-    for (const item of aiParsedPreview) {
+    for (const item of items) {
       const qData: Omit<Question, 'id'> = {
         topic: chosenTopic,
         question: item.question,
@@ -2701,19 +2700,28 @@ export default function App() {
     if (createdItems.length > 0) {
       setQuestions((prev) => [...createdItems, ...prev]);
     }
-    setAiPasteText('');
     if (targetTopic === '__NEW__') {
       setTargetTopic(chosenTopic);
       setCustomTopicInput('');
     }
     if (user && isFirebaseAdmin) {
-      showToast(`Imported ${aiParsedPreview.length} MCQs into "${chosenTopic}" (Cloud Synced).`, 'success');
+      showToast(`Imported ${items.length} ${sourceLabel} into "${chosenTopic}" (Cloud Synced).`, 'success');
     } else {
       showToast(
-        `Imported ${aiParsedPreview.length} MCQs locally only. Sign in with Google Admin to sync across PCs.`,
+        `Imported ${items.length} ${sourceLabel} locally only. Sign in with Google Admin to sync across PCs.`,
         'warning'
       );
     }
+  };
+
+  const handleImportAiQuestions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (aiParsedPreview.length === 0) {
+      showToast('No valid MCQs detected. Check the pasted format.', 'error');
+      return;
+    }
+    await handleImportParsedQuestions(aiParsedPreview, 'MCQs');
+    setAiPasteText('');
   };
 
   const handleAddSingleQuestion = async (e: React.FormEvent) => {
@@ -3292,6 +3300,7 @@ export default function App() {
             setAiPasteText={setAiPasteText}
             aiParsedPreview={aiParsedPreview}
             handleImportAiQuestions={handleImportAiQuestions}
+            handleImportParsedQuestions={(items) => handleImportParsedQuestions(items, 'PDF MCQs')}
             newQText={newQText}
             setNewQText={setNewQText}
             newQOptions={newQOptions}
@@ -3395,6 +3404,7 @@ export default function App() {
             setAiPasteText={setAiPasteText}
             aiParsedPreview={aiParsedPreview}
             handleImportAiQuestions={handleImportAiQuestions}
+            handleImportParsedQuestions={(items) => handleImportParsedQuestions(items, 'PDF MCQs')}
             newQText={newQText}
             setNewQText={setNewQText}
             newQOptions={newQOptions}

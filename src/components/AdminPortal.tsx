@@ -27,9 +27,11 @@ import {
   UserX,
   Key,
   GraduationCap,
-  Pencil
+  Pencil,
+  FileText
 } from 'lucide-react';
 import { formatTime, ParsedMcq } from '../utils/examHelpers';
+import { PdfMcqUploader } from './PdfMcqUploader';
 import type {
   AdminTab,
   ExamResult,
@@ -117,8 +119,8 @@ interface AdminPortalProps {
   handleDeleteTestRoom: (id: string) => void;
   handleShareTestRoom: (room: TestRoom) => void;
   // Question bank
-  qEntryMode: 'ai' | 'single';
-  setQEntryMode: (mode: 'ai' | 'single') => void;
+  qEntryMode: 'ai' | 'pdf' | 'single';
+  setQEntryMode: (mode: 'ai' | 'pdf' | 'single') => void;
   targetTopic: string;
   setTargetTopic: (val: string) => void;
   customTopicInput: string;
@@ -127,6 +129,7 @@ interface AdminPortalProps {
   setAiPasteText: (val: string) => void;
   aiParsedPreview: ParsedMcq[];
   handleImportAiQuestions: (e: React.FormEvent) => void;
+  handleImportParsedQuestions: (items: ParsedMcq[]) => Promise<void>;
   newQText: string;
   setNewQText: (val: string) => void;
   newQOptions: string[];
@@ -269,6 +272,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     setAiPasteText,
     aiParsedPreview,
     handleImportAiQuestions,
+    handleImportParsedQuestions,
     newQText,
     setNewQText,
     newQOptions,
@@ -1361,29 +1365,44 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
         {adminTab === 'questions' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 shadow-xs h-fit">
-              <div className="flex items-center justify-between mb-4">
+              <div className="space-y-3 mb-4">
                 <h3 className="text-lg font-bold text-slate-900">Add Questions</h3>
-                <div className="flex bg-slate-100 p-1 rounded-lg text-xs font-semibold">
+                <div className="flex bg-slate-100 p-1 rounded-lg gap-0.5 text-xs font-semibold">
                   <button
                     type="button"
                     onClick={() => setQEntryMode('ai')}
-                    className={`px-3 py-1.5 rounded-md flex items-center gap-1 transition-colors ${
-                      qEntryMode === 'ai' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'
+                    className={`flex-1 px-2 py-2 rounded-md flex items-center justify-center gap-1 transition-colors ${
+                      qEntryMode === 'ai'
+                        ? 'bg-white text-indigo-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Smart AI Paste</span>
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>AI Paste</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQEntryMode('pdf')}
+                    className={`flex-1 px-2 py-2 rounded-md flex items-center justify-center gap-1 transition-colors ${
+                      qEntryMode === 'pdf'
+                        ? 'bg-white text-indigo-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>PDF Upload</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setQEntryMode('single')}
-                    className={`px-3 py-1.5 rounded-md transition-colors ${
+                    className={`flex-1 px-2 py-2 rounded-md flex items-center justify-center gap-1 transition-colors ${
                       qEntryMode === 'single'
                         ? 'bg-white text-indigo-700 shadow-xs'
-                        : 'text-slate-600'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Single MCQ
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Single MCQ</span>
                   </button>
                 </div>
               </div>
@@ -1460,6 +1479,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                     <span>Import {aiParsedPreview.length || ''} AI Questions</span>
                   </button>
                 </form>
+              ) : qEntryMode === 'pdf' ? (
+                <PdfMcqUploader
+                  hasTopic={Boolean(targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic)}
+                  onImportQuestions={handleImportParsedQuestions}
+                />
               ) : (
                 <form onSubmit={handleAddSingleQuestion} className="space-y-4">
                   <div>
