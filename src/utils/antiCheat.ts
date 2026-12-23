@@ -80,3 +80,38 @@ export function formatDateTimeWindow(startsAt?: number, endsAt?: number): string
   if (endsAt) return `Closes ${fmt(endsAt)}`;
   return '';
 }
+
+export function normalizeClassTag(value: string): string {
+  return (value || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s\-_]+/g, '');
+}
+
+export function parseTargetClassesInput(raw: string): string[] {
+  const parts = (raw || '')
+    .split(/[,;|]+/)
+    .map((p) => p.trim().toUpperCase().replace(/\s+/g, ' '))
+    .filter((p) => p.length > 0 && p.length <= 40);
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const p of parts) {
+    const key = normalizeClassTag(p);
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(p);
+    }
+  }
+  return unique.slice(0, 20);
+}
+
+export function doesRoomMatchStudentClass(
+  targetClasses: string[] | undefined,
+  studentClass: string
+): boolean {
+  if (!Array.isArray(targetClasses) || targetClasses.length === 0) return true;
+  const studentKey = normalizeClassTag(studentClass);
+  if (!studentKey) return false;
+  return targetClasses.some((cls) => normalizeClassTag(cls) === studentKey);
+}
+

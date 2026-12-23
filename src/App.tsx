@@ -43,11 +43,13 @@ import { formatTime, parseAiMcqText, ParsedMcq, sha256Hex, shuffleArray } from '
 import { normalizeQuestionKey } from './utils/pdfMcqParser';
 import {
   computeIntegrityStatus,
+  doesRoomMatchStudentClass,
   FAST_ANSWER_THRESHOLD_MS,
   formatViolationTimestamp,
   getDeviceSummary,
   getOrCreateTabSessionId,
-  MAX_EXAM_VIOLATIONS
+  MAX_EXAM_VIOLATIONS,
+  parseTargetClassesInput
 } from './utils/antiCheat';
 import { StudentPortal } from './components/StudentPortal';
 import { TeacherPortal } from './components/TeacherPortal';
@@ -230,6 +232,8 @@ export default function App() {
   const [newRoomSingleAttempt, setNewRoomSingleAttempt] = useState(false);
   const [newRoomStartsAt, setNewRoomStartsAt] = useState('');
   const [newRoomEndsAt, setNewRoomEndsAt] = useState('');
+  const [newRoomTargetClasses, setNewRoomTargetClasses] = useState('');
+  const [newRoomHideFromList, setNewRoomHideFromList] = useState(false);
 
   // Admin: Results Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -1476,8 +1480,8 @@ export default function App() {
           (r.testPassword || '').trim() === cleanTestPass
       );
 
-      // Request fullscreen immediately within the user click gesture when room matches
-      if (matchedRoom) {
+      // Request fullscreen immediately within the user click gesture when room and class match
+      if (matchedRoom && doesRoomMatchStudentClass(matchedRoom.targetClasses, cleanClass || studentClass)) {
         enterExamFullscreen();
       }
 
@@ -1546,6 +1550,14 @@ export default function App() {
             handleFirestoreError(err, OperationType.WRITE, `student_profiles/${user.uid}`);
           }
         }
+      }
+
+      const resolvedStudentClass = (cleanClass || studentClass || '').trim();
+      if (!doesRoomMatchStudentClass(matchedRoom.targetClasses, resolvedStudentClass)) {
+        setFormError(
+          `This test (${cleanTestId}) is only for class(es): ${matchedRoom.targetClasses?.join(', ')}. Your profile class is "${resolvedStudentClass || 'Not Set'}".`
+        );
+        return;
       }
 
       const nowMs = Date.now();
@@ -2853,6 +2865,8 @@ export default function App() {
       return;
     }
 
+    const parsedClasses = parseTargetClassesInput(newRoomTargetClasses);
+
     const roomData: Omit<TestRoom, 'id'> = {
       testId: cleanId,
       testPassword: cleanPass,
@@ -2862,6 +2876,8 @@ export default function App() {
       passingPercentage: Math.min(100, Math.max(1, Number(newRoomPassPct) || 80)),
       singleAttemptOnly: Boolean(newRoomSingleAttempt),
       maxViolations: MAX_EXAM_VIOLATIONS,
+      hideFromList: Boolean(newRoomHideFromList),
+      ...(parsedClasses.length > 0 ? { targetClasses: parsedClasses } : {}),
       ...(parsedStartsAt && Number.isFinite(parsedStartsAt) ? { startsAt: parsedStartsAt } : {}),
       ...(parsedEndsAt && Number.isFinite(parsedEndsAt) ? { endsAt: parsedEndsAt } : {}),
       ownerUid: user?.uid || 'local-admin',
@@ -2879,6 +2895,8 @@ export default function App() {
         setNewRoomSingleAttempt(false);
         setNewRoomStartsAt('');
         setNewRoomEndsAt('');
+        setNewRoomTargetClasses('');
+        setNewRoomHideFromList(false);
         showToast(`Test Room "${cleanId}" saved to Firebase Cloud.`, 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, 'testRooms');
@@ -2890,6 +2908,8 @@ export default function App() {
       setNewRoomSingleAttempt(false);
       setNewRoomStartsAt('');
       setNewRoomEndsAt('');
+      setNewRoomTargetClasses('');
+      setNewRoomHideFromList(false);
       showToast(
         `Test Room "${cleanId}" created in LOCAL MODE only (not visible on other PCs). Sign in with Google to sync to cloud.`,
         'warning'
@@ -2926,6 +2946,7 @@ export default function App() {
     const shareText = [
       `NIMS Exam Invitation`,
       `Subject: ${room.topic}`,
+      room.targetClasses?.length ? `Class: ${room.targetClasses.join(', ')}` : '',
       `Test ID: ${room.testId}`,
       `Password: ${room.testPassword}`,
       `Questions: ${room.questionsPerStudent} | Duration: ${room.durationMinutes} min | Passing: ${room.passingPercentage}%`,
@@ -3683,6 +3704,10 @@ export default function App() {
             setNewRoomStartsAt={setNewRoomStartsAt}
             newRoomEndsAt={newRoomEndsAt}
             setNewRoomEndsAt={setNewRoomEndsAt}
+            newRoomTargetClasses={newRoomTargetClasses}
+            setNewRoomTargetClasses={setNewRoomTargetClasses}
+            newRoomHideFromList={newRoomHideFromList}
+            setNewRoomHideFromList={setNewRoomHideFromList}
             handleCreateTestRoom={handleCreateTestRoom}
             handleDeleteTestRoom={handleDeleteTestRoom}
             handleShareTestRoom={handleShareTestRoom}
@@ -3793,6 +3818,10 @@ export default function App() {
             setNewRoomStartsAt={setNewRoomStartsAt}
             newRoomEndsAt={newRoomEndsAt}
             setNewRoomEndsAt={setNewRoomEndsAt}
+            newRoomTargetClasses={newRoomTargetClasses}
+            setNewRoomTargetClasses={setNewRoomTargetClasses}
+            newRoomHideFromList={newRoomHideFromList}
+            setNewRoomHideFromList={setNewRoomHideFromList}
             handleCreateTestRoom={handleCreateTestRoom}
             handleDeleteTestRoom={handleDeleteTestRoom}
             handleShareTestRoom={handleShareTestRoom}

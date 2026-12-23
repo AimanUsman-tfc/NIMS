@@ -14,6 +14,8 @@ export interface TestRoom {
   startsAt?: number;
   endsAt?: number;
   maxViolations?: number;
+  targetClasses?: string[];
+  hideFromList?: boolean;
   createdAt: number;
 }
 

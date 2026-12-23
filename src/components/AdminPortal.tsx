@@ -122,6 +122,10 @@ interface AdminPortalProps {
   setNewRoomStartsAt: (val: string) => void;
   newRoomEndsAt: string;
   setNewRoomEndsAt: (val: string) => void;
+  newRoomTargetClasses: string;
+  setNewRoomTargetClasses: (val: string) => void;
+  newRoomHideFromList: boolean;
+  setNewRoomHideFromList: (val: boolean) => void;
   handleCreateTestRoom: (e: React.FormEvent) => void;
   handleDeleteTestRoom: (id: string) => void;
   handleShareTestRoom: (room: TestRoom) => void;
@@ -272,6 +276,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     setNewRoomStartsAt,
     newRoomEndsAt,
     setNewRoomEndsAt,
+    newRoomTargetClasses,
+    setNewRoomTargetClasses,
+    newRoomHideFromList,
+    setNewRoomHideFromList,
     handleCreateTestRoom,
     handleDeleteTestRoom,
     handleShareTestRoom,
@@ -1387,6 +1395,27 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                       />
                     </div>
                   </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Target Class(es) (comma-separated, blank = All Classes)
+                    </label>
+                    <input
+                      type="text"
+                      value={newRoomTargetClasses}
+                      onChange={(e) => setNewRoomTargetClasses(e.target.value)}
+                      placeholder="e.g. INTER-I, INTER-II"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newRoomHideFromList}
+                      onChange={(e) => setNewRoomHideFromList(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Hide from student list (join by Test ID or share link only)</span>
+                  </label>
                 </div>
 
                 <button
@@ -1461,6 +1490,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                             ? ` · ${formatDateTimeWindow(room.startsAt, room.endsAt)}`
                             : ''}
                         </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                            {room.targetClasses?.length
+                              ? `Class: ${room.targetClasses.join(', ')}`
+                              : 'All Classes'}
+                          </span>
+                          {room.hideFromList && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-700">
+                              Hidden (Link Only)
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2 self-end sm:self-center">

@@ -18,9 +18,11 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
-  Maximize2
+  Maximize2,
+  Search
 } from 'lucide-react';
 import { formatTime } from '../utils/examHelpers';
+import { doesRoomMatchStudentClass } from '../utils/antiCheat';
 import type {
   ExamResult,
   ShuffledQuestion,
@@ -149,6 +151,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [showStudentSecret, setShowStudentSecret] = useState(false);
   const [showRoomSecret, setShowRoomSecret] = useState(false);
+  const [roomSearchQuery, setRoomSearchQuery] = useState('');
+  const [roomTeacherFilter, setRoomTeacherFilter] = useState('ALL');
+  const [showAllRooms, setShowAllRooms] = useState(false);
 
   // Sample demo rooms that can be quick-filled for instant preview
   const sampleCredentials: Record<string, string> = {
@@ -735,41 +740,178 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
         {/* Right: Available Rooms & Past Results */}
         <div className="lg:col-span-5 space-y-6">
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
-              <h3 className="text-base font-bold text-slate-900">
-                {isCloudSynced ? 'Available Test Rooms' : 'Sample Test Rooms (Local)'}
-              </h3>
-              <span className="text-xs text-slate-500">Click to fill ID</span>
-            </div>
+          {(() => {
+            const nowMs = Date.now();
+            const attemptedIds = new Set(
+              myPastResults.map((r) => (r.testId || '').trim().toUpperCase())
+            );
+            const eligibleRooms = testRooms.filter(
+              (room) =>
+                !room.hideFromList &&
+                doesRoomMatchStudentClass(room.targetClasses, studentClass)
+            );
+            const teacherOptions = Array.from(
+              new Set(
+                eligibleRooms
+                  .map((r) => (r.ownerName || '').trim())
+                  .filter(Boolean)
+              )
+            ).sort((a, b) => a.localeCompare(b));
+            const activeTeacherFilter =
+              roomTeacherFilter !== 'ALL' && teacherOptions.includes(roomTeacherFilter)
+                ? roomTeacherFilter
+                : 'ALL';
+            const normalizedSearch = roomSearchQuery.trim().toLowerCase();
+            const searchedRooms = eligibleRooms.filter((room) => {
+              if (
+                activeTeacherFilter !== 'ALL' &&
+                (room.ownerName || '').trim() !== activeTeacherFilter
+              ) {
+                return false;
+              }
+              if (!normalizedSearch) return true;
+              return (
+                (room.topic || '').toLowerCase().includes(normalizedSearch) ||
+                (room.testId || '').toLowerCase().includes(normalizedSearch) ||
+                (room.ownerName || '').toLowerCase().includes(normalizedSearch)
+              );
+            });
+            const visibleRooms = showAllRooms
+              ? searchedRooms
+              : searchedRooms.filter((room) => {
+                  const isClosed = Boolean(room.endsAt && room.endsAt < nowMs);
+                  const isAttempted = attemptedIds.has(
+                    (room.testId || '').trim().toUpperCase()
+                  );
+                  return !isClosed && !isAttempted;
+                });
+            const hiddenCount = searchedRooms.length - visibleRooms.length;
 
-            <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-1">
-              {testRooms.map((room) => {
-                const knownPass = sampleCredentials[room.testId.toUpperCase()];
-                return (
-                  <div key={room.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 truncate">{room.topic}</p>
-                      <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                        {room.testId} · {room.questionsPerStudent} Qs · {room.durationMinutes} min
-                        {room.ownerName ? ` · ${room.ownerName}` : ''}
+            return (
+              <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+                <div className="flex items-start justify-between gap-2 pb-3 mb-3 border-b border-slate-200">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      {isCloudSynced ? 'Available Test Rooms' : 'Sample Test Rooms (Local)'}
+                    </h3>
+                    {studentClass.trim() ? (
+                      <p className="text-[11px] text-indigo-700 font-medium mt-0.5">
+                        Class: {studentClass.trim()}
                       </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEnteredTestId(room.testId);
-                        if (knownPass) setEnteredTestPassword(knownPass);
-                      }}
-                      className="px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                    >
-                      {knownPass ? 'Prefill Credentials' : 'Select ID'}
-                    </button>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Add your class in profile to filter class-only tests
+                      </p>
+                    )}
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllRooms((prev) => !prev)}
+                    className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {showAllRooms ? 'Active Only' : hiddenCount > 0 ? `Show All (${searchedRooms.length})` : 'Show All'}
+                  </button>
+                </div>
+
+                {(eligibleRooms.length > 3 || teacherOptions.length > 1) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={roomSearchQuery}
+                        onChange={(e) => setRoomSearchQuery(e.target.value)}
+                        placeholder="Search subject or Test ID..."
+                        className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-indigo-500 outline-none"
+                      />
+                    </div>
+                    {teacherOptions.length > 1 && (
+                      <select
+                        value={activeTeacherFilter}
+                        onChange={(e) => setRoomTeacherFilter(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:border-indigo-500 outline-none text-slate-700"
+                      >
+                        <option value="ALL">All Teachers ({eligibleRooms.length})</option>
+                        {teacherOptions.map((teacher) => (
+                          <option key={teacher} value={teacher}>
+                            {teacher}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                )}
+
+                {visibleRooms.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-slate-500 space-y-1.5">
+                    <p className="font-medium text-slate-600">
+                      {showAllRooms
+                        ? 'No tests match your class or filter.'
+                        : 'No pending tests for your class right now.'}
+                    </p>
+                    <p>
+                      {!showAllRooms && hiddenCount > 0
+                        ? `${hiddenCount} completed or closed test(s) hidden.`
+                        : 'Have a private Test ID? Enter it in the form on the left.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-1">
+                    {visibleRooms.map((room) => {
+                      const knownPass = sampleCredentials[room.testId.toUpperCase()];
+                      const isClosed = Boolean(room.endsAt && room.endsAt < nowMs);
+                      const isAttempted = attemptedIds.has(
+                        (room.testId || '').trim().toUpperCase()
+                      );
+                      return (
+                        <div
+                          key={room.id}
+                          className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-900 truncate">
+                              {room.topic}
+                            </p>
+                            <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                              {room.testId} · {room.questionsPerStudent} Qs · {room.durationMinutes} min
+                              {room.ownerName ? ` · ${room.ownerName}` : ''}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              {room.targetClasses?.length ? (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                  {room.targetClasses.join(', ')}
+                                </span>
+                              ) : null}
+                              {isAttempted && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                                  Completed
+                                </span>
+                              )}
+                              {isClosed && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700">
+                                  Closed
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEnteredTestId(room.testId);
+                              if (knownPass) setEnteredTestPassword(knownPass);
+                            }}
+                            className="px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                          >
+                            {knownPass ? 'Prefill Credentials' : 'Select ID'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">

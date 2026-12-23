@@ -19,6 +19,8 @@
         "startsAt": { "type": "number" },
         "endsAt": { "type": "number" },
         "maxViolations": { "type": "number" },
+        "targetClasses": { "type": "array" },
+        "hideFromList": { "type": "boolean" },
         "createdAt": { "type": "number" }
       },
       "required": ["testId", "testPassword", "topic", "questionsPerStudent", "durationMinutes", "passingPercentage", "ownerUid", "createdAt"]

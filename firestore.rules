@@ -61,7 +61,7 @@ service cloud.firestore {
     // Entity Validation Blueprints
     function isValidTestRoom(data) {
       return data.keys().hasAll(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'createdAt']) &&
-        data.keys().hasOnly(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'singleAttemptOnly', 'startsAt', 'endsAt', 'maxViolations', 'createdAt']) &&
+        data.keys().hasOnly(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'singleAttemptOnly', 'startsAt', 'endsAt', 'maxViolations', 'targetClasses', 'hideFromList', 'createdAt']) &&
         data.testId is string && data.testId.size() >= 2 && data.testId.size() <= 64 &&
         data.testPassword is string && data.testPassword.size() >= 1 && data.testPassword.size() <= 128 &&
         data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
@@ -76,7 +76,9 @@ service cloud.firestore {
         (!('singleAttemptOnly' in data) || data.singleAttemptOnly is bool) &&
         (!('startsAt' in data) || data.startsAt is number) &&
         (!('endsAt' in data) || data.endsAt is number) &&
-        (!('maxViolations' in data) || (data.maxViolations is number && data.maxViolations >= 1 && data.maxViolations <= 10));
+        (!('maxViolations' in data) || (data.maxViolations is number && data.maxViolations >= 1 && data.maxViolations <= 10)) &&
+        (!('targetClasses' in data) || (data.targetClasses is list && data.targetClasses.size() <= 20)) &&
+        (!('hideFromList' in data) || data.hideFromList is bool);
     }
 
     function isValidQuestion(data) {
