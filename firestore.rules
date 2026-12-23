@@ -61,7 +61,7 @@ service cloud.firestore {
     // Entity Validation Blueprints
     function isValidTestRoom(data) {
       return data.keys().hasAll(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'createdAt']) &&
-        data.keys().hasOnly(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'createdAt']) &&
+        data.keys().hasOnly(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'singleAttemptOnly', 'startsAt', 'endsAt', 'maxViolations', 'createdAt']) &&
         data.testId is string && data.testId.size() >= 2 && data.testId.size() <= 64 &&
         data.testPassword is string && data.testPassword.size() >= 1 && data.testPassword.size() <= 128 &&
         data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
@@ -72,7 +72,11 @@ service cloud.firestore {
         data.createdAt is number &&
         (!('ownerKey' in data) || (data.ownerKey is string && data.ownerKey.size() <= 160)) &&
         (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
-        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120));
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120)) &&
+        (!('singleAttemptOnly' in data) || data.singleAttemptOnly is bool) &&
+        (!('startsAt' in data) || data.startsAt is number) &&
+        (!('endsAt' in data) || data.endsAt is number) &&
+        (!('maxViolations' in data) || (data.maxViolations is number && data.maxViolations >= 1 && data.maxViolations <= 10));
     }
 
     function isValidQuestion(data) {
@@ -95,7 +99,7 @@ service cloud.firestore {
 
     function isValidExamResult(data) {
       return data.keys().hasAll(['studentUid', 'studentName', 'studentRollNo', 'studentEmail', 'testId', 'topic', 'correctAnswers', 'totalQuestions', 'percentage', 'passed', 'timeTakenSeconds', 'submittedAt']) &&
-        data.keys().hasOnly(['studentUid', 'studentName', 'studentRollNo', 'studentClass', 'studentEmail', 'testId', 'topic', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'correctAnswers', 'totalQuestions', 'percentage', 'passingPercentage', 'passed', 'timeTakenSeconds', 'tabWarnings', 'autoSubmittedReason', 'answerBreakdown', 'startedAt', 'submittedAt']) &&
+        data.keys().hasOnly(['studentUid', 'studentName', 'studentRollNo', 'studentClass', 'studentEmail', 'testId', 'topic', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'correctAnswers', 'totalQuestions', 'percentage', 'passingPercentage', 'passed', 'timeTakenSeconds', 'tabWarnings', 'violationLog', 'minorEventsCount', 'fastAnswersCount', 'deviceInfo', 'integrityStatus', 'sessionId', 'autoSubmittedReason', 'answerBreakdown', 'startedAt', 'submittedAt']) &&
         data.studentUid is string && data.studentUid == request.auth.uid &&
         data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
         data.studentRollNo is string && data.studentRollNo.size() >= 1 && data.studentRollNo.size() <= 64 &&
@@ -110,14 +114,35 @@ service cloud.firestore {
         data.timeTakenSeconds is number && data.timeTakenSeconds >= 0 &&
         data.submittedAt is number &&
         (!('passingPercentage' in data) || (data.passingPercentage is number && data.passingPercentage >= 1 && data.passingPercentage <= 100)) &&
-        (!('tabWarnings' in data) || (data.tabWarnings is number && data.tabWarnings >= 0 && data.tabWarnings <= 10)) &&
+        (!('tabWarnings' in data) || (data.tabWarnings is number && data.tabWarnings >= 0 && data.tabWarnings <= 20)) &&
+        (!('violationLog' in data) || (data.violationLog is list && data.violationLog.size() <= 20)) &&
+        (!('minorEventsCount' in data) || (data.minorEventsCount is number && data.minorEventsCount >= 0 && data.minorEventsCount <= 500)) &&
+        (!('fastAnswersCount' in data) || (data.fastAnswersCount is number && data.fastAnswersCount >= 0 && data.fastAnswersCount <= 200)) &&
+        (!('deviceInfo' in data) || (data.deviceInfo is string && data.deviceInfo.size() <= 160)) &&
+        (!('integrityStatus' in data) || (data.integrityStatus in ['Clean', 'Warning', 'Flagged'])) &&
+        (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128)) &&
         (!('autoSubmittedReason' in data) || (data.autoSubmittedReason is string && data.autoSubmittedReason.size() <= 200)) &&
-        (!('answerBreakdown' in data) || (data.answerBreakdown is list && data.answerBreakdown.size() <= 100)) &&
+        (!('answerBreakdown' in data) || (data.answerBreakdown is list && data.answerBreakdown.size() <= 200)) &&
         (!('startedAt' in data) || data.startedAt is number) &&
         (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
         (!('ownerKey' in data) || (data.ownerKey is string && data.ownerKey.size() <= 160)) &&
         (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
         (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120));
+    }
+
+    function isValidExamSession(data) {
+      return data.keys().hasAll(['studentUid', 'testId', 'sessionId', 'active', 'startedAt', 'expiresAt', 'updatedAt']) &&
+        data.keys().hasOnly(['studentUid', 'studentEmail', 'studentRollNo', 'testId', 'sessionId', 'deviceInfo', 'active', 'startedAt', 'expiresAt', 'updatedAt']) &&
+        data.studentUid is string && data.studentUid == request.auth.uid &&
+        data.testId is string && data.testId.size() >= 1 && data.testId.size() <= 64 &&
+        data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+        data.active is bool &&
+        data.startedAt is number &&
+        data.expiresAt is number &&
+        data.updatedAt is number &&
+        (!('studentEmail' in data) || (data.studentEmail is string && data.studentEmail.size() <= 160)) &&
+        (!('studentRollNo' in data) || (data.studentRollNo is string && data.studentRollNo.size() <= 64)) &&
+        (!('deviceInfo' in data) || (data.deviceInfo is string && data.deviceInfo.size() <= 160));
     }
 
     function isValidStudentProfile(data) {
@@ -333,6 +358,16 @@ service cloud.firestore {
       );
       allow update: if isPowerAdmin() && isValidId(uid) && isValidAdminRole(incoming());
       allow delete: if isPowerAdmin() && isValidId(uid);
+    }
+
+    // Collection: exam_sessions (Single-device active exam lock keyed by student UID)
+    match /exam_sessions/{studentUid} {
+      allow get: if isSignedIn() && isValidId(studentUid) && (studentUid == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.studentUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(studentUid) && studentUid == request.auth.uid && isValidExamSession(incoming());
+      allow update: if isSignedIn() && isValidId(studentUid) && studentUid == request.auth.uid && isValidExamSession(incoming()) &&
+        incoming().studentUid == existing().studentUid;
+      allow delete: if isValidId(studentUid) && (isPowerAdmin() || (isSignedIn() && studentUid == request.auth.uid));
     }
   }
 }

@@ -19,7 +19,8 @@ import {
   onSnapshot,
   collection,
   query,
-  where
+  where,
+  writeBatch
 } from 'firebase/firestore';
 import {
   ShieldCheck,
@@ -39,6 +40,15 @@ import {
 } from './firebase';
 import { COOLDOWN_MS, INITIAL_QUESTIONS, INITIAL_TEST_ROOMS } from './data/seedData';
 import { formatTime, parseAiMcqText, ParsedMcq, sha256Hex, shuffleArray } from './utils/examHelpers';
+import { normalizeQuestionKey } from './utils/pdfMcqParser';
+import {
+  computeIntegrityStatus,
+  FAST_ANSWER_THRESHOLD_MS,
+  formatViolationTimestamp,
+  getDeviceSummary,
+  getOrCreateTabSessionId,
+  MAX_EXAM_VIOLATIONS
+} from './utils/antiCheat';
 import { StudentPortal } from './components/StudentPortal';
 import { TeacherPortal } from './components/TeacherPortal';
 import { AdminPortal } from './components/AdminPortal';
@@ -131,6 +141,15 @@ export default function App() {
   const examStartedAtMsRef = useRef(0);
   const lastViolationAtMsRef = useRef(0);
   const showCheatingModalRef = useRef(false);
+  const violationLogRef = useRef<string[]>([]);
+  const minorEventsRef = useRef(0);
+  const fastAnswersRef = useRef(0);
+  const questionEnteredAtRef = useRef(0);
+  const hadNativeFullscreenRef = useRef(false);
+  const examBaseSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const resizeCheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentSessionIdRef = useRef('');
+  const currentDeviceInfoRef = useRef('');
   const testStateRef = useRef<{
     studentEmail: string;
     studentName: string;
@@ -208,6 +227,9 @@ export default function App() {
   const [newRoomQCount, setNewRoomQCount] = useState(5);
   const [newRoomDuration, setNewRoomDuration] = useState(5);
   const [newRoomPassPct, setNewRoomPassPct] = useState(80);
+  const [newRoomSingleAttempt, setNewRoomSingleAttempt] = useState(false);
+  const [newRoomStartsAt, setNewRoomStartsAt] = useState('');
+  const [newRoomEndsAt, setNewRoomEndsAt] = useState('');
 
   // Admin: Results Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -782,6 +804,16 @@ export default function App() {
         ? Math.max(1, Math.floor((nowTs - state.testStartTime) / 1000))
         : 1;
 
+      const violationLog = violationLogRef.current.slice(0, 20);
+      const minorEventsCount = minorEventsRef.current;
+      const fastAnswersCount = fastAnswersRef.current;
+      const deviceInfo = currentDeviceInfoRef.current || getDeviceSummary();
+      const integrityStatus = computeIntegrityStatus(
+        warningsRef.current,
+        minorEventsCount,
+        fastAnswersCount
+      );
+
       const resultRecord: ExamResult = {
         studentUid: user?.uid || 'guest-preview',
         studentName: state.studentName,
@@ -805,6 +837,12 @@ export default function App() {
         passed,
         timeTakenSeconds,
         tabWarnings: warningsRef.current,
+        violationLog,
+        minorEventsCount,
+        fastAnswersCount,
+        deviceInfo,
+        integrityStatus,
+        ...(currentSessionIdRef.current ? { sessionId: currentSessionIdRef.current } : {}),
         autoSubmittedReason: autoReason || 'Completed',
         answerBreakdown,
         startedAt: state.testStartTime || nowTs,
@@ -818,11 +856,17 @@ export default function App() {
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, 'results');
         }
+        try {
+          await deleteDoc(doc(db, 'exam_sessions', user.uid));
+        } catch {
+          // Best-effort lock release; session also expires automatically
+        }
       } else {
         setSubmissions((prev) => [{ ...resultRecord, id: `local-${nowTs}` }, ...prev]);
       }
 
       isTestActiveRef.current = false;
+      hadNativeFullscreenRef.current = false;
       setShowCheatingModal(false);
       exitExamFullscreen();
       setActiveResult(resultRecord);
@@ -906,25 +950,168 @@ export default function App() {
     };
   }, [viewMode, studentStep, currentQuestionIdx, perQuestionSeconds, isSubmittingTest, finishAndSubmitTest]);
 
-  // Silent Tab-Switch Logging (No distracting popups or forced interruptions during exam)
+  // Track when each question enters view for fast-answer (<2s) detection
   useEffect(() => {
-    const onVisibilityChange = () => {
-      if (!document.hidden || !isTestActiveRef.current || isSubmittingRef.current) return;
+    if (viewMode === 'student' && studentStep === 'testing') {
+      questionEnteredAtRef.current = Date.now();
+    }
+  }, [viewMode, studentStep, currentQuestionIdx]);
+
+  // Silent Anti-Cheating Engine (Zero Popups Over Exam · 2-Violation Auto-Submit)
+  useEffect(() => {
+    if (viewMode !== 'student' || studentStep !== 'testing') return;
+
+    const recordViolation = (reason: string, forceImmediate = false) => {
+      if (!isTestActiveRef.current || isSubmittingRef.current) return;
       const now = Date.now();
-      if (now - examStartedAtMsRef.current < 2500) return;
+      if (!forceImmediate && now - examStartedAtMsRef.current < 2500) return;
+      // Debounce overlapping events (e.g., Alt+Tab firing blur + visibilitychange + fullscreenchange)
       if (now - lastViolationAtMsRef.current < 1500) return;
 
       lastViolationAtMsRef.current = now;
+      const entry = `${reason} @ ${formatViolationTimestamp(now)}`;
+      if (violationLogRef.current.length < 20) {
+        violationLogRef.current = [...violationLogRef.current, entry];
+      }
       const nextWarnings = warningsRef.current + 1;
       warningsRef.current = nextWarnings;
       setTabWarnings(nextWarnings);
+
+      const maxLimit =
+        testStateRef.current.activeRoom?.maxViolations && testStateRef.current.activeRoom.maxViolations >= 1
+          ? testStateRef.current.activeRoom.maxViolations
+          : MAX_EXAM_VIOLATIONS;
+
+      if (nextWarnings >= maxLimit) {
+        const shortReasons = violationLogRef.current
+          .map((item) => item.split(' @ ')[0])
+          .join(', ');
+        finishAndSubmitTest(
+          null,
+          `Auto-submitted: ${nextWarnings}/${maxLimit} violations (${shortReasons})`.slice(0, 195)
+        );
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        recordViolation('Tab Switch');
+      }
+    };
+
+    const onWindowBlur = () => {
+      // Ignore transient blur triggered by clicking iframe/UI elements when document still has focus
+      if (document.hasFocus()) return;
+      recordViolation('Window Focus Lost');
+    };
+
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement) {
+        hadNativeFullscreenRef.current = true;
+        examBaseSizeRef.current = {
+          width: window.innerWidth,
+          height: window.innerHeight
+        };
+      } else if (hadNativeFullscreenRef.current && isTestActiveRef.current && !isSubmittingRef.current) {
+        recordViolation('Fullscreen Exited');
+      }
+    };
+
+    const onResize = () => {
+      if (!isTestActiveRef.current || isSubmittingRef.current) return;
+      if (resizeCheckTimerRef.current) clearTimeout(resizeCheckTimerRef.current);
+      resizeCheckTimerRef.current = setTimeout(() => {
+        const base = examBaseSizeRef.current;
+        if (!base.width || !base.height) return;
+        const shrunkWidth = window.innerWidth < base.width * 0.78;
+        const shrunkHeight = window.innerHeight < base.height * 0.72;
+        if (shrunkWidth || shrunkHeight) {
+          recordViolation('Split-Screen / Window Resized');
+        }
+      }, 450);
+    };
+
+    const onCopyCutPaste = (e: ClipboardEvent) => {
+      e.preventDefault();
+      const label =
+        e.type === 'copy'
+          ? 'Copy Attempt'
+          : e.type === 'cut'
+          ? 'Cut Attempt'
+          : 'Paste Attempt';
+      recordViolation(label, true);
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      minorEventsRef.current += 1;
+    };
+
+    const onDragStart = (e: DragEvent) => {
+      e.preventDefault();
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = (e.key || '').toLowerCase();
+      const ctrlOrMeta = e.ctrlKey || e.metaKey;
+
+      if (key === 'printscreen') {
+        e.preventDefault();
+        try {
+          navigator.clipboard?.writeText('');
+        } catch {
+          // Ignore clipboard restrictions
+        }
+        recordViolation('Screenshot Attempt (PrintScreen)', true);
+        return;
+      }
+
+      if (key === 'f12' || (ctrlOrMeta && e.shiftKey && ['i', 'j', 'c'].includes(key))) {
+        e.preventDefault();
+        recordViolation('DevTools Shortcut Blocked', true);
+        return;
+      }
+
+      if (ctrlOrMeta && ['c', 'v', 'x', 'p', 's', 'u', 'a'].includes(key)) {
+        e.preventDefault();
+        if (['c', 'v', 'x', 'p', 's', 'u'].includes(key)) {
+          recordViolation(`Shortcut Blocked (${key.toUpperCase()})`, true);
+        }
+      }
+    };
+
+    const onMouseLeave = () => {
+      if (!isTestActiveRef.current || isSubmittingRef.current) return;
+      minorEventsRef.current += 1;
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('resize', onResize);
+    document.addEventListener('copy', onCopyCutPaste);
+    document.addEventListener('cut', onCopyCutPaste);
+    document.addEventListener('paste', onCopyCutPaste);
+    document.addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('dragstart', onDragStart);
+    window.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('mouseleave', onMouseLeave);
+
     return () => {
+      if (resizeCheckTimerRef.current) clearTimeout(resizeCheckTimerRef.current);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('copy', onCopyCutPaste);
+      document.removeEventListener('cut', onCopyCutPaste);
+      document.removeEventListener('paste', onCopyCutPaste);
+      document.removeEventListener('contextmenu', onContextMenu);
+      document.removeEventListener('dragstart', onDragStart);
+      window.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('mouseleave', onMouseLeave);
     };
-  }, []);
+  }, [viewMode, studentStep, finishAndSubmitTest]);
 
   const myPastResults = useMemo(() => {
     const cleanEmail = (studentEmail || '').trim().toLowerCase();
@@ -1362,6 +1549,21 @@ export default function App() {
       }
 
       const nowMs = Date.now();
+
+      // Check Exam Schedule Window (Start / End time)
+      if (matchedRoom.startsAt && nowMs < matchedRoom.startsAt) {
+        setFormError(
+          `This exam has not opened yet. It opens on ${new Date(matchedRoom.startsAt).toLocaleString()}.`
+        );
+        return;
+      }
+      if (matchedRoom.endsAt && nowMs > matchedRoom.endsAt) {
+        setFormError(
+          `This exam closed on ${new Date(matchedRoom.endsAt).toLocaleString()}. Contact your instructor if you need access.`
+        );
+        return;
+      }
+
       const priorAttempts = submissions.filter(
         (sub) =>
           (sub.testId || '').trim().toUpperCase() === cleanTestId &&
@@ -1371,6 +1573,15 @@ export default function App() {
 
       if (priorAttempts.length > 0) {
         const latestAttempt = priorAttempts[0];
+        if (matchedRoom.singleAttemptOnly) {
+          setFormError(
+            `Single-attempt exam: You have already submitted "${cleanTestId}" on ${new Date(
+              latestAttempt.submittedAt || latestAttempt.startedAt || nowMs
+            ).toLocaleString()}. Retakes are disabled by your instructor.`
+          );
+          return;
+        }
+
         const lastAttemptTime = latestAttempt.submittedAt || latestAttempt.startedAt || 0;
         const unlockAt = lastAttemptTime + COOLDOWN_MS;
 
@@ -1460,6 +1671,49 @@ export default function App() {
 
       const totalSec = Math.max(10, Number(matchedRoom.durationMinutes || 5) * 60);
       const avgSec = Math.max(5, Math.floor(totalSec / pickedQuestions.length));
+      const deviceSummary = getDeviceSummary();
+      const tabSessionId = getOrCreateTabSessionId();
+
+      // Single-Device Active Exam Session Lock (prevents simultaneous logins on 2 PCs/tabs)
+      if (user) {
+        try {
+          const sessionRef = doc(db, 'exam_sessions', user.uid);
+          const sessionSnap = await getDoc(sessionRef);
+          if (sessionSnap.exists()) {
+            const existing = sessionSnap.data() as {
+              active?: boolean;
+              testId?: string;
+              sessionId?: string;
+              deviceInfo?: string;
+              expiresAt?: number;
+            };
+            const isActiveElsewhere =
+              existing.active === true &&
+              (existing.expiresAt || 0) > Date.now() &&
+              existing.sessionId !== tabSessionId;
+            if (isActiveElsewhere) {
+              setFormError(
+                `Single-device lock: This student account already has an active exam (${existing.testId || cleanTestId}) open on another browser or device (${existing.deviceInfo || 'Other device'}). Complete that session first.`
+              );
+              return;
+            }
+          }
+          await setDoc(sessionRef, {
+            studentUid: user.uid,
+            studentEmail: emailKey,
+            studentRollNo: cleanRoll,
+            testId: cleanTestId,
+            sessionId: tabSessionId,
+            deviceInfo: deviceSummary,
+            active: true,
+            startedAt: Date.now(),
+            expiresAt: Date.now() + totalSec * 1000 + 60_000,
+            updatedAt: Date.now()
+          });
+        } catch (err) {
+          console.warn('Exam session lock warning:', err);
+        }
+      }
 
       setActiveRoom(matchedRoom);
       setTestQuestions(pickedQuestions);
@@ -1472,6 +1726,17 @@ export default function App() {
       const startMs = Date.now();
       examStartedAtMsRef.current = startMs;
       lastViolationAtMsRef.current = 0;
+      violationLogRef.current = [];
+      minorEventsRef.current = 0;
+      fastAnswersRef.current = 0;
+      questionEnteredAtRef.current = startMs;
+      hadNativeFullscreenRef.current = Boolean(document.fullscreenElement);
+      examBaseSizeRef.current = {
+        width: window.innerWidth,
+        height: window.innerHeight
+      };
+      currentSessionIdRef.current = tabSessionId;
+      currentDeviceInfoRef.current = deviceSummary;
       setTestStartTime(startMs);
       setTabWarnings(0);
       warningsRef.current = 0;
@@ -1489,6 +1754,10 @@ export default function App() {
   const handleNextQuestion = () => {
     if (selectedOptionIdx === null || isSubmittingTest) return;
     if (questionTimerRef.current) clearInterval(questionTimerRef.current);
+
+    if (questionEnteredAtRef.current > 0 && Date.now() - questionEnteredAtRef.current < FAST_ANSWER_THRESHOLD_MS) {
+      fastAnswersRef.current += 1;
+    }
 
     const updatedAnswers = [...userAnswers];
     updatedAnswers[currentQuestionIdx] = selectedOptionIdx;
@@ -1516,6 +1785,10 @@ export default function App() {
   const resetStudentPortal = () => {
     if (questionTimerRef.current) clearInterval(questionTimerRef.current);
     isTestActiveRef.current = false;
+    hadNativeFullscreenRef.current = false;
+    if (user) {
+      deleteDoc(doc(db, 'exam_sessions', user.uid)).catch(() => {});
+    }
     setShowCheatingModal(false);
     exitExamFullscreen();
     setEnteredTestId('');
@@ -2573,6 +2846,13 @@ export default function App() {
       return;
     }
 
+    const parsedStartsAt = newRoomStartsAt ? new Date(newRoomStartsAt).getTime() : undefined;
+    const parsedEndsAt = newRoomEndsAt ? new Date(newRoomEndsAt).getTime() : undefined;
+    if (parsedStartsAt && parsedEndsAt && parsedEndsAt <= parsedStartsAt) {
+      showToast('Exam End time must be after Exam Start time.', 'error');
+      return;
+    }
+
     const roomData: Omit<TestRoom, 'id'> = {
       testId: cleanId,
       testPassword: cleanPass,
@@ -2580,6 +2860,10 @@ export default function App() {
       questionsPerStudent: Math.max(1, Number(newRoomQCount) || 5),
       durationMinutes: Math.max(1, Number(newRoomDuration) || 5),
       passingPercentage: Math.min(100, Math.max(1, Number(newRoomPassPct) || 80)),
+      singleAttemptOnly: Boolean(newRoomSingleAttempt),
+      maxViolations: MAX_EXAM_VIOLATIONS,
+      ...(parsedStartsAt && Number.isFinite(parsedStartsAt) ? { startsAt: parsedStartsAt } : {}),
+      ...(parsedEndsAt && Number.isFinite(parsedEndsAt) ? { endsAt: parsedEndsAt } : {}),
       ownerUid: user?.uid || 'local-admin',
       ownerKey: loggedInAdmin?.identifier || loggedInAdmin?.name?.toLowerCase() || '',
       ownerEmail: loggedInAdmin?.email || '',
@@ -2592,6 +2876,9 @@ export default function App() {
         await addDoc(collection(db, 'testRooms'), roomData);
         setNewRoomId('');
         setNewRoomPass('');
+        setNewRoomSingleAttempt(false);
+        setNewRoomStartsAt('');
+        setNewRoomEndsAt('');
         showToast(`Test Room "${cleanId}" saved to Firebase Cloud.`, 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, 'testRooms');
@@ -2600,6 +2887,9 @@ export default function App() {
       setTestRooms((prev) => [{ id: `room-${Date.now()}`, ...roomData }, ...prev]);
       setNewRoomId('');
       setNewRoomPass('');
+      setNewRoomSingleAttempt(false);
+      setNewRoomStartsAt('');
+      setNewRoomEndsAt('');
       showToast(
         `Test Room "${cleanId}" created in LOCAL MODE only (not visible on other PCs). Sign in with Google to sync to cloud.`,
         'warning'
@@ -2663,7 +2953,10 @@ export default function App() {
   };
 
   const handleImportParsedQuestions = async (items: ParsedMcq[], sourceLabel = 'MCQs') => {
-    const chosenTopic = targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic;
+    const chosenTopic = (targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
     if (!chosenTopic) {
       showToast('Please select or enter a Subject Topic.', 'error');
       return;
@@ -2673,42 +2966,127 @@ export default function App() {
       return;
     }
 
-    const createdItems: Question[] = [];
-    for (const item of items) {
-      const qData: Omit<Question, 'id'> = {
-        topic: chosenTopic,
-        question: item.question,
-        options: item.options,
-        correctIndex: item.correctIndex,
-        ownerUid: user?.uid || 'local-admin',
-        ownerKey: loggedInAdmin?.identifier || loggedInAdmin?.name?.toLowerCase() || '',
-        ownerEmail: loggedInAdmin?.email || '',
-        ownerName: loggedInAdmin?.name || 'Instructor',
-        createdAt: Date.now()
-      };
-      if (user && isFirebaseAdmin) {
-        try {
-          await addDoc(collection(db, 'questions'), qData);
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, 'questions');
-        }
-      } else {
-        createdItems.push({ id: `q-${Date.now()}-${Math.random()}`, ...qData });
+    // Build normalized key set of existing questions in THIS instructor's bank for the target topic
+    const existingKeys = new Set<string>();
+    const chosenTopicLower = chosenTopic.toLowerCase();
+    for (const q of scopedQuestions) {
+      if ((q.topic || '').trim().toLowerCase() === chosenTopicLower) {
+        const key = normalizeQuestionKey(q.question);
+        if (key) existingKeys.add(key);
       }
     }
 
-    if (createdItems.length > 0) {
-      setQuestions((prev) => [...createdItems, ...prev]);
+    const cleanStr = (val: string, maxLen: number) =>
+      String(val || '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+
+    const uniqueNewItems: {
+      question: string;
+      options: string[];
+      correctIndex: number;
+    }[] = [];
+    let duplicateCount = 0;
+    let invalidCount = 0;
+
+    for (const item of items) {
+      const qText = cleanStr(item.question, 1000);
+      const rawOpts = Array.isArray(item.options) ? item.options.slice(0, 4) : [];
+      const cleanOpts = rawOpts.map((o) => cleanStr(o, 400));
+      const cIdx = Math.min(3, Math.max(0, Math.round(Number(item.correctIndex) || 0)));
+
+      if (qText.length < 3 || cleanOpts.length !== 4 || cleanOpts.some((o) => o.length === 0)) {
+        invalidCount++;
+        continue;
+      }
+
+      const normKey = normalizeQuestionKey(qText);
+      if (normKey && existingKeys.has(normKey)) {
+        duplicateCount++;
+        continue;
+      }
+      if (normKey) existingKeys.add(normKey);
+
+      uniqueNewItems.push({
+        question: qText,
+        options: cleanOpts,
+        correctIndex: cIdx
+      });
     }
+
+    if (uniqueNewItems.length === 0) {
+      showToast(
+        duplicateCount > 0
+          ? `All ${duplicateCount} ${sourceLabel} are already in "${chosenTopic}" — 0 duplicates added.`
+          : 'No valid MCQs left to import. Check question and option formatting.',
+        'warning'
+      );
+      return;
+    }
+
+    const baseTimestamp = Date.now();
+    const ownerUid = cleanStr(user?.uid || 'local-admin', 128);
+    const ownerKey = cleanStr(loggedInAdmin?.identifier || loggedInAdmin?.name?.toLowerCase() || '', 160);
+    const ownerEmail = cleanStr(loggedInAdmin?.email || '', 160);
+    const ownerName = cleanStr(loggedInAdmin?.name || 'Instructor', 120);
+
+    const docsToCreate: Omit<Question, 'id'>[] = uniqueNewItems.map((item, idx) => ({
+      topic: chosenTopic,
+      question: item.question,
+      options: item.options,
+      correctIndex: item.correctIndex,
+      ownerUid,
+      ownerKey,
+      ownerEmail,
+      ownerName,
+      createdAt: baseTimestamp + idx
+    }));
+
+    if (user && isFirebaseAdmin) {
+      // Atomic chunked Firestore writeBatch (400 docs/batch; Firestore hard cap is 500)
+      // Uploads an entire 115+ MCQ PDF in a single commit instead of sequential addDoc calls
+      const BATCH_SIZE = 400;
+      for (let start = 0; start < docsToCreate.length; start += BATCH_SIZE) {
+        const chunk = docsToCreate.slice(start, start + BATCH_SIZE);
+        const batch = writeBatch(db);
+        for (const qData of chunk) {
+          const newDocRef = doc(collection(db, 'questions'));
+          batch.set(newDocRef, qData);
+        }
+        try {
+          await batch.commit();
+        } catch (err) {
+          showToast(
+            `Cloud upload failed before saving batch (${err instanceof Error ? err.message : 'permission/network error'}).`,
+            'error'
+          );
+          handleFirestoreError(err, OperationType.WRITE, 'questions');
+        }
+      }
+    } else {
+      const localItems: Question[] = docsToCreate.map((qData, idx) => ({
+        id: `q-${baseTimestamp}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        ...qData
+      }));
+      setQuestions((prev) => [...localItems, ...prev]);
+    }
+
     if (targetTopic === '__NEW__') {
       setTargetTopic(chosenTopic);
       setCustomTopicInput('');
     }
+
+    const skipParts: string[] = [];
+    if (duplicateCount > 0) skipParts.push(`${duplicateCount} duplicate${duplicateCount === 1 ? '' : 's'} skipped`);
+    if (invalidCount > 0) skipParts.push(`${invalidCount} invalid skipped`);
+    const skipSuffix = skipParts.length > 0 ? ` (${skipParts.join(', ')})` : '';
+
     if (user && isFirebaseAdmin) {
-      showToast(`Imported ${items.length} ${sourceLabel} into "${chosenTopic}" (Cloud Synced).`, 'success');
+      showToast(
+        `Uploaded ${uniqueNewItems.length} ${sourceLabel} into "${chosenTopic}" in one batch${skipSuffix} (Cloud Synced).`,
+        'success'
+      );
     } else {
       showToast(
-        `Imported ${items.length} ${sourceLabel} locally only. Sign in with Google Admin to sync across PCs.`,
+        `Uploaded ${uniqueNewItems.length} ${sourceLabel} locally${skipSuffix}. Sign in with Google Admin to sync across PCs.`,
         'warning'
       );
     }
@@ -2840,7 +3218,12 @@ export default function App() {
       'Percentage (%)',
       'Status',
       'Time Taken',
-      'Tab Warnings',
+      'Integrity Status',
+      'Violations',
+      'Violation Log',
+      'Fast Answers (<2s)',
+      'Minor Events',
+      'Device Info',
       'Submission Note',
       'Date & Time'
     ];
@@ -2858,7 +3241,12 @@ export default function App() {
       `${sub.percentage}%`,
       sub.passed ? 'PASSED' : 'FAILED',
       formatTime(sub.timeTakenSeconds),
+      `"${sub.integrityStatus || computeIntegrityStatus(sub.tabWarnings || 0, sub.minorEventsCount || 0, sub.fastAnswersCount || 0)}"`,
       sub.tabWarnings || 0,
+      `"${(sub.violationLog || []).join(' | ')}"`,
+      sub.fastAnswersCount || 0,
+      sub.minorEventsCount || 0,
+      `"${sub.deviceInfo || ''}"`,
       `"${sub.autoSubmittedReason || 'Completed'}"`,
       `"${new Date(sub.submittedAt).toLocaleString()}"`
     ]);
@@ -3230,6 +3618,8 @@ export default function App() {
             timeRemaining={timeRemaining}
             isExamFullscreen={isExamFullscreen}
             onEnterFullscreen={enterExamFullscreen}
+            tabWarnings={tabWarnings}
+            maxViolations={activeRoom?.maxViolations || MAX_EXAM_VIOLATIONS}
           />
         ) : viewMode === 'teacherLogin' || viewMode === 'teacherDashboard' ? (
           <TeacherPortal
@@ -3287,6 +3677,12 @@ export default function App() {
             setNewRoomDuration={setNewRoomDuration}
             newRoomPassPct={newRoomPassPct}
             setNewRoomPassPct={setNewRoomPassPct}
+            newRoomSingleAttempt={newRoomSingleAttempt}
+            setNewRoomSingleAttempt={setNewRoomSingleAttempt}
+            newRoomStartsAt={newRoomStartsAt}
+            setNewRoomStartsAt={setNewRoomStartsAt}
+            newRoomEndsAt={newRoomEndsAt}
+            setNewRoomEndsAt={setNewRoomEndsAt}
             handleCreateTestRoom={handleCreateTestRoom}
             handleDeleteTestRoom={handleDeleteTestRoom}
             handleShareTestRoom={handleShareTestRoom}
@@ -3391,6 +3787,12 @@ export default function App() {
             setNewRoomDuration={setNewRoomDuration}
             newRoomPassPct={newRoomPassPct}
             setNewRoomPassPct={setNewRoomPassPct}
+            newRoomSingleAttempt={newRoomSingleAttempt}
+            setNewRoomSingleAttempt={setNewRoomSingleAttempt}
+            newRoomStartsAt={newRoomStartsAt}
+            setNewRoomStartsAt={setNewRoomStartsAt}
+            newRoomEndsAt={newRoomEndsAt}
+            setNewRoomEndsAt={setNewRoomEndsAt}
             handleCreateTestRoom={handleCreateTestRoom}
             handleDeleteTestRoom={handleDeleteTestRoom}
             handleShareTestRoom={handleShareTestRoom}

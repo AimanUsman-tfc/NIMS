@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   extractTextFromPdf,
+  normalizeQuestionKey,
   parseAnswerKeyText,
   parsePdfMcqsWithAnswerKey,
   type ParsedPdfQuestion
@@ -22,6 +23,7 @@ import type { ParsedMcq } from '../utils/examHelpers';
 interface PdfMcqUploaderProps {
   onImportQuestions: (questions: ParsedMcq[]) => Promise<void>;
   hasTopic: boolean;
+  existingQuestions?: string[];
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
@@ -29,7 +31,8 @@ const MAX_PDF_BYTES = 15 * 1024 * 1024; // 15 MB
 
 export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
   onImportQuestions,
-  hasTopic
+  hasTopic,
+  existingQuestions = []
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -47,6 +50,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
   const [manualKeyMsg, setManualKeyMsg] = useState('');
   const [showKeyTool, setShowKeyTool] = useState(false);
   const [showUnmatchedOnly, setShowUnmatchedOnly] = useState(false);
+  const [duplicateInPdfCount, setDuplicateInPdfCount] = useState(0);
 
   const applyParsedText = (raw: string) => {
     const result = parsePdfMcqsWithAnswerKey(raw);
@@ -54,6 +58,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setParsedQuestions(result.questions);
     setAnswerKeyFound(result.answerKeyFound);
     setTotalAnswerKeys(Object.keys(result.answerKeyMap).length);
+    setDuplicateInPdfCount(result.duplicateInPdfCount);
     setManualKeyMsg('');
     if (result.unmatchedCount > 0) {
       setShowKeyTool(true);
@@ -181,6 +186,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setManualKeyMsg('');
     setShowKeyTool(false);
     setShowUnmatchedOnly(false);
+    setDuplicateInPdfCount(0);
     setErrorMsg('');
     setShowRawText(false);
     if (fileInputRef.current) {
@@ -217,6 +223,21 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
       setIsImporting(false);
     }
   };
+
+  const existingKeySet = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const qText of existingQuestions) {
+      const key = normalizeQuestionKey(qText);
+      if (key) set.add(key);
+    }
+    return set;
+  }, [existingQuestions]);
+
+  const duplicateInBankCount = parsedQuestions.filter((q) => {
+    const key = normalizeQuestionKey(q.question);
+    return Boolean(key && existingKeySet.has(key));
+  }).length;
+  const newToUploadCount = parsedQuestions.length - duplicateInBankCount;
 
   const matchedCount = parsedQuestions.filter(
     (q) => q.answerSource !== 'unmatched'
@@ -350,6 +371,17 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
                 ? 'Some answers were not matched automatically. Select the correct option (A–D) below before importing.'
                 : 'All answers matched inline. Review below and click Import.'}
             </p>
+            {(duplicateInPdfCount > 0 || duplicateInBankCount > 0) && (
+              <p className="text-[11px] font-medium text-indigo-800 bg-indigo-50/80 border border-indigo-200 rounded px-2 py-1 mt-1">
+                {newToUploadCount} new will upload in one batch
+                {duplicateInBankCount > 0
+                  ? ` · ${duplicateInBankCount} already in Question Bank (auto-skip)`
+                  : ''}
+                {duplicateInPdfCount > 0
+                  ? ` · ${duplicateInPdfCount} repeated in PDF (removed)`
+                  : ''}
+              </p>
+            )}
           </div>
 
           {/* Quick Answer Key Paste / Auto-Match Tool */}
@@ -473,21 +505,26 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
 
           <button
             type="button"
-            disabled={isImporting || !hasTopic || parsedQuestions.length === 0}
+            disabled={isImporting || !hasTopic || parsedQuestions.length === 0 || newToUploadCount === 0}
             onClick={handleImportClick}
             className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
           >
             {isImporting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Importing to Question Bank...</span>
+                <span>Uploading {newToUploadCount} MCQs in one batch...</span>
+              </>
+            ) : newToUploadCount === 0 ? (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                <span>All {parsedQuestions.length} MCQs Already in Question Bank</span>
               </>
             ) : (
               <>
                 <Upload className="w-4 h-4" />
                 <span>
-                  Import {parsedQuestions.length} PDF MCQ
-                  {parsedQuestions.length === 1 ? '' : 's'}
+                  Upload {newToUploadCount} New PDF MCQ{newToUploadCount === 1 ? '' : 's'}
+                  {duplicateInBankCount > 0 ? ` (Skip ${duplicateInBankCount} Dup)` : ' (1 Batch)'}
                 </span>
               </>
             )}

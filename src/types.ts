@@ -10,6 +10,10 @@ export interface TestRoom {
   ownerKey?: string;
   ownerEmail?: string;
   ownerName?: string;
+  singleAttemptOnly?: boolean;
+  startsAt?: number;
+  endsAt?: number;
+  maxViolations?: number;
   createdAt: number;
 }
 
@@ -58,6 +62,12 @@ export interface ExamResult {
   passed: boolean;
   timeTakenSeconds: number;
   tabWarnings: number;
+  violationLog?: string[];
+  minorEventsCount?: number;
+  fastAnswersCount?: number;
+  deviceInfo?: string;
+  integrityStatus?: 'Clean' | 'Warning' | 'Flagged';
+  sessionId?: string;
   autoSubmittedReason: string;
   answerBreakdown?: AnswerBreakdownItem[];
   startedAt?: number;

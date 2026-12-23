@@ -17,4 +17,20 @@
   .nims-secret-mask {
     -webkit-text-security: disc;
   }
+
+  .nims-exam-protected {
+    user-select: none;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -webkit-touch-callout: none;
+  }
 }
+
+@media print {
+  .nims-exam-protected,
+  .nims-print-hide {
+    display: none !important;
+    visibility: hidden !important;
+  }
+}
+

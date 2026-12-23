@@ -23,6 +23,7 @@ import {
   XCircle
 } from 'lucide-react';
 import { formatTime, ParsedMcq } from '../utils/examHelpers';
+import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
 import type {
   ExamResult,
@@ -76,6 +77,12 @@ interface TeacherPortalProps {
   setNewRoomDuration: (val: number) => void;
   newRoomPassPct: number;
   setNewRoomPassPct: (val: number) => void;
+  newRoomSingleAttempt: boolean;
+  setNewRoomSingleAttempt: (val: boolean) => void;
+  newRoomStartsAt: string;
+  setNewRoomStartsAt: (val: string) => void;
+  newRoomEndsAt: string;
+  setNewRoomEndsAt: (val: string) => void;
   handleCreateTestRoom: (e: React.FormEvent) => void;
   handleDeleteTestRoom: (id: string) => void;
   handleShareTestRoom: (room: TestRoom) => void;
@@ -144,6 +151,12 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
     setNewRoomDuration,
     newRoomPassPct,
     setNewRoomPassPct,
+    newRoomSingleAttempt,
+    setNewRoomSingleAttempt,
+    newRoomStartsAt,
+    setNewRoomStartsAt,
+    newRoomEndsAt,
+    setNewRoomEndsAt,
     handleCreateTestRoom,
     handleDeleteTestRoom,
     handleShareTestRoom,
@@ -398,6 +411,58 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                     </strong>
                   </div>
                 </div>
+
+                {/* Exam Integrity & Device Proctoring Report */}
+                {(() => {
+                  const status =
+                    selectedSubmissionModal.integrityStatus ||
+                    computeIntegrityStatus(
+                      selectedSubmissionModal.tabWarnings || 0,
+                      selectedSubmissionModal.minorEventsCount || 0,
+                      selectedSubmissionModal.fastAnswersCount || 0
+                    );
+                  const badgeStyle =
+                    status === 'Flagged'
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : status === 'Warning'
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-900';
+
+                  return (
+                    <div className={`p-3.5 rounded-lg border text-xs space-y-2 ${badgeStyle}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>Exam Integrity: {status}</span>
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          Violations: {selectedSubmissionModal.tabWarnings || 0}/2
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] opacity-90">
+                        {selectedSubmissionModal.deviceInfo && (
+                          <span>Device: {selectedSubmissionModal.deviceInfo}</span>
+                        )}
+                        <span>Fast Answers (&lt;2s): {selectedSubmissionModal.fastAnswersCount || 0}</span>
+                        <span>Mouse Leaves: {selectedSubmissionModal.minorEventsCount || 0}</span>
+                      </div>
+                      {selectedSubmissionModal.autoSubmittedReason &&
+                        selectedSubmissionModal.autoSubmittedReason !== 'Completed' && (
+                          <p className="text-[11px] font-semibold">
+                            Note: {selectedSubmissionModal.autoSubmittedReason}
+                          </p>
+                        )}
+                      {selectedSubmissionModal.violationLog &&
+                        selectedSubmissionModal.violationLog.length > 0 && (
+                          <div className="pt-1 border-t border-current/15 space-y-0.5 font-mono text-[11px]">
+                            {selectedSubmissionModal.violationLog.map((entry, idx) => (
+                              <div key={idx}>• {entry}</div>
+                            ))}
+                          </div>
+                        )}
+                    </div>
+                  );
+                })()}
 
                 {selectedSubmissionModal.answerBreakdown &&
                 selectedSubmissionModal.answerBreakdown.length > 0 ? (
@@ -681,9 +746,29 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                           <div className="font-mono text-xs text-slate-700 tabular-nums">
                             {formatTime(sub.timeTakenSeconds)}
                           </div>
-                          <div className="text-xs text-slate-500">
-                            {sub.tabWarnings > 0 ? `${sub.tabWarnings} warnings` : 'Clean'}
-                          </div>
+                          {(() => {
+                            const status =
+                              sub.integrityStatus ||
+                              computeIntegrityStatus(
+                                sub.tabWarnings || 0,
+                                sub.minorEventsCount || 0,
+                                sub.fastAnswersCount || 0
+                              );
+                            return (
+                              <div
+                                className={`text-xs font-semibold ${
+                                  status === 'Flagged'
+                                    ? 'text-rose-700'
+                                    : status === 'Warning'
+                                    ? 'text-amber-700'
+                                    : 'text-emerald-700'
+                                }`}
+                              >
+                                {status}
+                                {sub.tabWarnings > 0 ? ` (${sub.tabWarnings}/2)` : ''}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-3 px-4">
                           <span
@@ -833,6 +918,46 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                   </div>
                 </div>
 
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                  <p className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Security &amp; Schedule Controls (2-Violation Auto-Submit Active)</span>
+                  </p>
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newRoomSingleAttempt}
+                      onChange={(e) => setNewRoomSingleAttempt(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Single attempt only (disable 1-hour retake)</span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Opens At (optional)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={newRoomStartsAt}
+                        onChange={(e) => setNewRoomStartsAt(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Closes At (optional)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={newRoomEndsAt}
+                        onChange={(e) => setNewRoomEndsAt(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <button
                   type="submit"
                   disabled={scopedTopics.length === 0}
@@ -877,6 +1002,10 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                         <p className="text-xs text-slate-500 font-mono tabular-nums">
                           {room.questionsPerStudent} Qs per student · {room.durationMinutes} min · Pass{' '}
                           {room.passingPercentage}%
+                          {room.singleAttemptOnly ? ' · 1 Attempt Only' : ''}
+                          {room.startsAt || room.endsAt
+                            ? ` · ${formatDateTimeWindow(room.startsAt, room.endsAt)}`
+                            : ''}
                         </p>
                       </div>
 
@@ -1011,6 +1140,12 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
               ) : qEntryMode === 'pdf' ? (
                 <PdfMcqUploader
                   hasTopic={Boolean(targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic)}
+                  existingQuestions={scopedQuestions
+                    .filter((q) => {
+                      const chosen = (targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic).toLowerCase();
+                      return chosen && (q.topic || '').trim().toLowerCase() === chosen;
+                    })
+                    .map((q) => q.question)}
                   onImportQuestions={handleImportParsedQuestions}
                 />
               ) : (

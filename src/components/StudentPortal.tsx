@@ -84,6 +84,8 @@ interface StudentPortalProps {
   timeRemaining: number;
   isExamFullscreen: boolean;
   onEnterFullscreen: () => void;
+  tabWarnings: number;
+  maxViolations: number;
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -140,7 +142,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   handleSwitchStudentAccount,
   timeRemaining,
   isExamFullscreen,
-  onEnterFullscreen
+  onEnterFullscreen,
+  tabWarnings,
+  maxViolations
 }) => {
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [showStudentSecret, setShowStudentSecret] = useState(false);
@@ -707,11 +711,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               </p>
               <ul className="list-disc pl-5 space-y-1 text-amber-900">
                 <li>
-                  <strong>Automatic Fullscreen View:</strong> The exam opens in distraction-free fullscreen mode with no popups over your questions.
+                  <strong>Automatic Fullscreen &amp; Anti-Cheat:</strong> Copy/paste, right-click, printing, DevTools, and tab/app switching are blocked or logged silently with zero popups.
                 </li>
-                <li>Total and per-question timers start immediately once Question 1 loads.</li>
                 <li>
-                  <strong>1-Hour Attempt Lock:</strong> After submitting, this Test ID locks for 60 minutes.
+                  <strong>2-Violation Auto-Submit:</strong> Reaching 2 violations (tab switch, fullscreen exit, split-screen, or copy/shortcut attempt) automatically submits your exam.
+                </li>
+                <li>
+                  <strong>Single-Device &amp; Watermark:</strong> Your exam is locked to one active browser/device and stamped with your Name &amp; Roll Number.
                 </li>
               </ul>
             </div>
@@ -883,10 +889,37 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     const currentQ = testQuestions[currentQuestionIdx];
     const optionLetters = ['A', 'B', 'C', 'D'];
 
+    const watermarkText = `${studentName || 'Student'} · ${studentRollNo || 'ID'} · ${
+      activeRoom?.testId || 'EXAM'
+    }`;
+
     return (
-      <div className="fixed inset-0 z-40 bg-[#F8FAFC] overflow-y-auto flex flex-col">
+      <div
+        className="fixed inset-0 z-40 bg-[#F8FAFC] overflow-y-auto flex flex-col nims-exam-protected relative"
+        onCopy={(e) => e.preventDefault()}
+        onCut={(e) => e.preventDefault()}
+        onPaste={(e) => e.preventDefault()}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {/* Dynamic Anti-Photo Watermark Overlay */}
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none select-none z-50 overflow-hidden opacity-[0.045]"
+        >
+          <div className="grid grid-cols-3 gap-x-10 gap-y-20 -rotate-24 scale-125 py-10 px-6">
+            {Array.from({ length: 18 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="text-xs sm:text-sm font-mono font-bold text-slate-900 whitespace-nowrap tracking-wide text-center"
+              >
+                {watermarkText}
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* Clean Fullscreen Exam Top Bar */}
-        <div className="bg-white border-b border-slate-200 px-4 sm:px-8 h-14 flex items-center justify-between gap-4 shrink-0">
+        <div className="relative z-10 bg-white border-b border-slate-200 px-4 sm:px-8 h-14 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/assets/nims-logo.png"
@@ -904,6 +937,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <div
+              className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono font-semibold border tabular-nums ${
+                tabWarnings >= 1
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-slate-50 text-slate-500 border-slate-200'
+              }`}
+              title="Monitored exam integrity limit (auto-submits on 2 violations)"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>
+                {tabWarnings}/{maxViolations}
+              </span>
+            </div>
             {!isExamFullscreen && (
               <button
                 type="button"

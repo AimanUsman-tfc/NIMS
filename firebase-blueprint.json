@@ -15,6 +15,10 @@
         "ownerKey": { "type": "string", "maxLength": 160 },
         "ownerEmail": { "type": "string", "maxLength": 160 },
         "ownerName": { "type": "string", "maxLength": 120 },
+        "singleAttemptOnly": { "type": "boolean" },
+        "startsAt": { "type": "number" },
+        "endsAt": { "type": "number" },
+        "maxViolations": { "type": "number" },
         "createdAt": { "type": "number" }
       },
       "required": ["testId", "testPassword", "topic", "questionsPerStudent", "durationMinutes", "passingPercentage", "ownerUid", "createdAt"]
@@ -59,6 +63,12 @@
         "passed": { "type": "boolean" },
         "timeTakenSeconds": { "type": "number" },
         "tabWarnings": { "type": "number" },
+        "violationLog": { "type": "array" },
+        "minorEventsCount": { "type": "number" },
+        "fastAnswersCount": { "type": "number" },
+        "deviceInfo": { "type": "string", "maxLength": 160 },
+        "integrityStatus": { "type": "string", "enum": ["Clean", "Warning", "Flagged"] },
+        "sessionId": { "type": "string", "maxLength": 128 },
         "autoSubmittedReason": { "type": "string", "maxLength": 200 },
         "answerBreakdown": { "type": "array" },
         "startedAt": { "type": "number" },
@@ -143,6 +153,24 @@
         "createdAt": { "type": "number" }
       },
       "required": ["role", "name", "createdAt"]
+    },
+    "ExamSession": {
+      "title": "ExamSession",
+      "description": "Single-device active exam session lock keyed by student Firebase UID.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentEmail": { "type": "string", "maxLength": 160 },
+        "studentRollNo": { "type": "string", "maxLength": 64 },
+        "testId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "deviceInfo": { "type": "string", "maxLength": 160 },
+        "active": { "type": "boolean" },
+        "startedAt": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["studentUid", "testId", "sessionId", "active", "startedAt", "expiresAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -181,6 +209,10 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRole" },
       "description": "Admin role mapping keyed by Firebase Auth UID."
+    },
+    "/exam_sessions/{studentUid}": {
+      "schema": { "$ref": "#/entities/ExamSession" },
+      "description": "Single-device active exam lock records keyed by student Firebase Auth UID."
     }
   }
 }

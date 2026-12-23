@@ -15,7 +15,20 @@ export interface PdfMcqParseResult {
   answerKeyFound: boolean;
   matchedCount: number;
   unmatchedCount: number;
+  duplicateInPdfCount: number;
   rawAnswerKeySnippet: string;
+}
+
+/**
+ * Produces a normalized fingerprint for a question stem so repeated questions
+ * (ignoring numbering, casing, extra spaces, and punctuation) are detected reliably.
+ */
+export function normalizeQuestionKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/^\s*(?:q(?:uestion)?\.?\s*)?\d{1,3}\s*[\.\)\:\-]\s*/i, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 interface PositionedItem {
@@ -253,16 +266,16 @@ function findOptionMarkers(items: PositionedItem[]): OptionMarker[] | null {
   // Pick the best aligned quartet (preferring top-most valid A -> B -> C -> D layout)
   for (const a of candidates.A) {
     for (const b of candidates.B) {
-      if (b.y > a.y + 16) continue;
+      if (b.y > a.y + 20) continue;
       for (const c of candidates.C) {
-        if (c.y > a.y + 16) continue;
+        if (c.y > a.y + 20) continue;
         for (const d of candidates.D) {
-          if (d.y > a.y + 16) continue;
+          if (d.y > a.y + 20) continue;
 
-          // Case 1: 4-column horizontal row (all within ~18pt vertically, ascending X)
+          // Case 1: 4-column horizontal row (all within ~26pt vertically, ascending X)
           const ys = [a.y, b.y, c.y, d.y];
           const ySpread = Math.max(...ys) - Math.min(...ys);
-          if (ySpread <= 20 && a.x < b.x - 10 && b.x < c.x - 10 && c.x < d.x - 10) {
+          if (ySpread <= 26 && a.x < b.x - 10 && b.x < c.x - 10 && c.x < d.x - 10) {
             return [a, b, c, d];
           }
 
@@ -344,8 +357,8 @@ function extractPageMcqsLayoutAware(
 
   for (let i = 0; i < qAnchors.length; i++) {
     const anchor = qAnchors[i];
-    const topY = anchor.y + 7;
-    const bottomY = i + 1 < qAnchors.length ? qAnchors[i + 1].y + 7 : -Infinity;
+    const topY = anchor.y + 8;
+    const bottomY = i + 1 < qAnchors.length ? qAnchors[i + 1].y + 8 : -Infinity;
 
     const sliceRaw = keptItems.filter((it) => it.y <= topY && it.y > bottomY);
     if (sliceRaw.length === 0) continue;
@@ -360,19 +373,27 @@ function extractPageMcqsLayoutAware(
     const ySpread = Math.max(...ys) - Math.min(...ys);
 
     const isFourColumn =
-      ySpread <= 20 && mA.x < mB.x - 10 && mB.x < mC.x - 10 && mC.x < mD.x - 10;
+      ySpread <= 26 && mA.x < mB.x - 10 && mB.x < mC.x - 10 && mC.x < mD.x - 10;
     const isTwoByTwo =
       !isFourColumn &&
-      Math.abs(mA.y - mB.y) <= 18 &&
-      Math.abs(mC.y - mD.y) <= 18 &&
+      Math.abs(mA.y - mB.y) <= 22 &&
+      Math.abs(mC.y - mD.y) <= 22 &&
       Math.min(mA.y, mB.y) > Math.max(mC.y, mD.y) + 8;
 
     // Question stem: everything strictly above the highest option marker row
+    // Keep small superscript digits (like 16, 32, 64, 128 in 2^16) attached to the option band
     const stemThreshold = isFourColumn
       ? Math.max(...ys) + 5.5
       : optionTopRef + 5.5;
-    const stemItems = sliceItems.filter((it) => it.y > stemThreshold);
-    const optionBandItems = sliceItems.filter((it) => it.y <= stemThreshold);
+    const baseMarkerHeight = Math.max(mA.item.height, mB.item.height, 9);
+    const isOptionSuperscript = (it: PositionedItem) =>
+      /^\d{1,3}$/.test(it.str.trim()) &&
+      it.y > stemThreshold &&
+      it.y <= stemThreshold + 6 &&
+      it.height > 0 &&
+      it.height < baseMarkerHeight * 0.85;
+    const stemItems = sliceItems.filter((it) => it.y > stemThreshold && !isOptionSuperscript(it));
+    const optionBandItems = sliceItems.filter((it) => it.y <= stemThreshold || isOptionSuperscript(it));
 
     const stemText = joinColumnItems(stemItems)
       .replace(/^(?:Q(?:uestion)?\.?\s*)?\d{1,3}\s*[\.\)\:\-]\s*/i, '')
@@ -837,6 +858,7 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
       answerKeyFound: false,
       matchedCount: 0,
       unmatchedCount: 0,
+      duplicateInPdfCount: 0,
       rawAnswerKeySnippet: ''
     };
   }
@@ -920,8 +942,10 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
   const answerKeyMap = answerSplitIndex >= 0 ? bestCandidateMap : {};
   const answerKeyFound = Object.keys(answerKeyMap).length > 0;
 
-  // Step 2: Parse MCQs from the question section
+  // Step 2: Parse MCQs from the question section (and deduplicate repeated questions in the PDF)
   const parsed: ParsedPdfQuestion[] = [];
+  const seenQuestionKeys = new Set<string>();
+  let duplicateInPdfCount = 0;
   let current: {
     questionNumber: number;
     questionLines: string[];
@@ -942,25 +966,32 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
       );
 
       if (qText.length >= 3 && cleanOpts.every((o) => o.length > 0)) {
-        const keyAnswer = answerKeyMap[current.questionNumber];
-        let correctIndex = 0;
-        let answerSource: ParsedPdfQuestion['answerSource'] = 'unmatched';
+        const dedupeKey = normalizeQuestionKey(qText);
+        if (dedupeKey && seenQuestionKeys.has(dedupeKey)) {
+          duplicateInPdfCount++;
+        } else {
+          if (dedupeKey) seenQuestionKeys.add(dedupeKey);
 
-        if (keyAnswer !== undefined) {
-          correctIndex = keyAnswer;
-          answerSource = 'answer_key';
-        } else if (current.inlineCorrectIndex !== null) {
-          correctIndex = current.inlineCorrectIndex;
-          answerSource = 'inline';
+          const keyAnswer = answerKeyMap[current.questionNumber];
+          let correctIndex = 0;
+          let answerSource: ParsedPdfQuestion['answerSource'] = 'unmatched';
+
+          if (keyAnswer !== undefined) {
+            correctIndex = keyAnswer;
+            answerSource = 'answer_key';
+          } else if (current.inlineCorrectIndex !== null) {
+            correctIndex = current.inlineCorrectIndex;
+            answerSource = 'inline';
+          }
+
+          parsed.push({
+            questionNumber: current.questionNumber,
+            question: qText,
+            options: cleanOpts,
+            correctIndex,
+            answerSource
+          });
         }
-
-        parsed.push({
-          questionNumber: current.questionNumber,
-          question: qText,
-          options: cleanOpts,
-          correctIndex,
-          answerSource
-        });
       }
     }
     current = null;
@@ -1070,6 +1101,7 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
     answerKeyFound,
     matchedCount,
     unmatchedCount,
+    duplicateInPdfCount,
     rawAnswerKeySnippet
   };
 }
