@@ -1141,8 +1141,8 @@ export async function renderPdfPagesToImages(
     onProgress?: (done: number, total: number) => void;
   }
 ): Promise<{ images: OcrImageItem[]; pageCount: number }> {
-  const maxWidth = options?.maxWidth ?? 1600;
-  const quality = options?.quality ?? 0.82;
+  const maxWidth = options?.maxWidth ?? 2200;
+  const quality = options?.quality ?? 0.88;
   const arrayBuffer = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
   const pdf = await loadingTask.promise;
@@ -1151,7 +1151,7 @@ export async function renderPdfPagesToImages(
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum);
     const baseViewport = page.getViewport({ scale: 1 });
-    const targetScale = Math.min(2.0, Math.max(1.2, maxWidth / Math.max(baseViewport.width, 1)));
+    const targetScale = Math.min(3.0, Math.max(1.6, maxWidth / Math.max(baseViewport.width, 1)));
     const viewport = page.getViewport({ scale: targetScale });
 
     const canvas = document.createElement('canvas');
@@ -1451,9 +1451,550 @@ function collectTesseractWords(data: TesseractBlocksResult): TesseractWordLike[]
 }
 
 /**
+ * Detects a checkerboard black-number / white-answer table (e.g. NIMS "Multiple Choice Correct Answers"),
+ * strips all grid borders, inverts ONLY the interior of dark number cells, and lays out spaced
+ * pure-black-on-white cells so Tesseract.js reads 100+ answers cleanly.
+ */
+function cleanCheckerboardAnswerTableToDataUrl(dataUrl: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0);
+
+        const raw = ctx.getImageData(0, 0, w, h).data;
+        const lumaAt = (x: number, y: number) => {
+          const i = (y * w + x) * 4;
+          return 0.299 * raw[i] + 0.587 * raw[i + 1] + 0.114 * raw[i + 2];
+        };
+
+        // 1) Find tallest horizontal band where >=15% of width is dark (the answer table)
+        const darkRows: number[] = [];
+        for (let y = 0; y < h; y++) {
+          let dark = 0;
+          for (let x = 0; x < w; x += 2) {
+            if (lumaAt(x, y) < 65) dark++;
+          }
+          if (dark > (w / 2) * 0.15) darkRows.push(y);
+        }
+        const bands: [number, number][] = [];
+        for (const y of darkRows) {
+          const last = bands[bands.length - 1];
+          if (!last || y > last[1] + 6) bands.push([y, y]);
+          else last[1] = y;
+        }
+        if (bands.length === 0) {
+          canvas.width = 0;
+          canvas.height = 0;
+          resolve(null);
+          return;
+        }
+        const [yMin, yMax] = bands.reduce((best, b) => (b[1] - b[0] > best[1] - best[0] ? b : best));
+        if (yMax - yMin < 80) {
+          canvas.width = 0;
+          canvas.height = 0;
+          resolve(null);
+          return;
+        }
+
+        // 2) Find horizontal table bounds
+        let xMin = w;
+        let xMax = 0;
+        const ySamples = Math.max(1, Math.floor((yMax - yMin) / 5));
+        for (let x = 0; x < w; x++) {
+          let dark = 0;
+          for (let y = yMin; y < yMax; y += 5) {
+            if (lumaAt(x, y) < 65) dark++;
+          }
+          if (dark > ySamples * 0.25) {
+            if (x < xMin) xMin = x;
+            if (x > xMax) xMax = x;
+          }
+        }
+        if (xMax <= xMin + 100) {
+          canvas.width = 0;
+          canvas.height = 0;
+          resolve(null);
+          return;
+        }
+
+        // 3) Detect alternating solid black number columns (dark ratio > 0.45)
+        const yStep = 3;
+        const yCount = Math.max(1, Math.ceil((yMax - yMin) / yStep));
+        const blackCols: [number, number][] = [];
+        let inBlack = false;
+        let startCol = 0;
+        for (let x = xMin; x <= xMax; x++) {
+          let dark = 0;
+          for (let y = yMin; y < yMax; y += yStep) {
+            if (lumaAt(x, y) < 65) dark++;
+          }
+          const isBlack = dark / yCount > 0.45;
+          if (isBlack && !inBlack) {
+            inBlack = true;
+            startCol = x;
+          } else if (!isBlack && inBlack) {
+            inBlack = false;
+            if (x - startCol > 16) blackCols.push([startCol, x - 1]);
+          }
+        }
+        if (inBlack && xMax - startCol > 16) blackCols.push([startCol, xMax]);
+
+        if (blackCols.length < 3) {
+          canvas.width = 0;
+          canvas.height = 0;
+          resolve(null);
+          return;
+        }
+
+        // 4) Find horizontal cell rows using white answer columns (grid border lines)
+        const whiteXs: number[] = [];
+        for (let idx = 0; idx < blackCols.length; idx++) {
+          const [, bx2] = blackCols[idx];
+          const wx1 = bx2 + 8;
+          const wx2 = idx + 1 < blackCols.length ? blackCols[idx + 1][0] - 8 : xMax - 8;
+          for (let x = wx1; x < wx2; x += 2) whiteXs.push(x);
+        }
+        if (whiteXs.length === 0) {
+          canvas.width = 0;
+          canvas.height = 0;
+          resolve(null);
+          return;
+        }
+
+        const rowBands: [number, number][] = [];
+        let inGap = false;
+        let gapStart = 0;
+        for (let y = yMin; y <= yMax; y++) {
+          let borderHits = 0;
+          for (const x of whiteXs) {
+            if (lumaAt(x, y) < 85) borderHits++;
+          }
+          const isBorder = borderHits / whiteXs.length > 0.5;
+          if (!isBorder && !inGap) {
+            inGap = true;
+            gapStart = y;
+          } else if (isBorder && inGap) {
+            inGap = false;
+            if (y - gapStart > 18) rowBands.push([gapStart + 3, y - 3]);
+          }
+        }
+        if (inGap && yMax - gapStart > 18) rowBands.push([gapStart + 3, yMax - 3]);
+        if (rowBands.length === 0) {
+          canvas.width = 0;
+          canvas.height = 0;
+          resolve(null);
+          return;
+        }
+
+        // 5) Paint clean white output with generous padding between pairs
+        const padX = 16;
+        const padY = 14;
+        const pairGap = 24;
+        const outW = xMax - xMin + padX * 2 + blackCols.length * pairGap;
+        const outH = yMax - yMin + padY * 2 + rowBands.length * 10;
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = outW;
+        outCanvas.height = outH;
+        const outCtx = outCanvas.getContext('2d');
+        if (!outCtx) {
+          canvas.width = 0;
+          canvas.height = 0;
+          resolve(null);
+          return;
+        }
+        outCtx.fillStyle = '#FFFFFF';
+        outCtx.fillRect(0, 0, outW, outH);
+        const outImg = outCtx.getImageData(0, 0, outW, outH);
+        const outData = outImg.data;
+
+        const setPixel = (px: number, py: number, val: number) => {
+          if (px < 0 || py < 0 || px >= outW || py >= outH) return;
+          const idx = (py * outW + px) * 4;
+          outData[idx] = val;
+          outData[idx + 1] = val;
+          outData[idx + 2] = val;
+          outData[idx + 3] = 255;
+        };
+
+        for (let r = 0; r < rowBands.length; r++) {
+          const [ry1, ry2] = rowBands[r];
+          const outYBase = ry1 - yMin + padY + r * 10;
+          for (let c = 0; c < blackCols.length; c++) {
+            const [bx1, bx2] = blackCols[c];
+            // Skip empty trailing cells on partial final row
+            let sampleDark = 0;
+            let sampleTotal = 0;
+            for (let x = bx1 + 6; x < bx2 - 6; x += 2) {
+              for (let y = ry1 + 4; y < ry2 - 4; y += 4) {
+                sampleTotal++;
+                if (lumaAt(x, y) < 85) sampleDark++;
+              }
+            }
+            if (sampleTotal === 0 || sampleDark / sampleTotal < 0.4) continue;
+
+            const shiftX = padX + c * pairGap - xMin;
+            // Inverted black number cell (trim 5px border)
+            for (let y = ry1; y < ry2; y++) {
+              const py = outYBase + (y - ry1);
+              for (let x = bx1 + 5; x < bx2 - 5; x++) {
+                setPixel(x + shiftX, py, lumaAt(x, y) > 150 ? 0 : 255);
+              }
+            }
+            // Normal white answer cell (trim 6px border)
+            const wx1 = bx2 + 6;
+            const wx2 = c + 1 < blackCols.length ? blackCols[c + 1][0] - 6 : xMax - 6;
+            for (let y = ry1; y < ry2; y++) {
+              const py = outYBase + (y - ry1);
+              for (let x = wx1; x < wx2; x++) {
+                setPixel(x + shiftX + 4, py, lumaAt(x, y) < 150 ? 0 : 255);
+              }
+            }
+          }
+        }
+
+        outCtx.putImageData(outImg, 0, 0);
+        const resultUrl = outCanvas.toDataURL('image/png');
+        canvas.width = 0;
+        canvas.height = 0;
+        outCanvas.width = 0;
+        outCanvas.height = 0;
+        resolve(resultUrl);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+/**
+ * Cleans common Tesseract OCR lookalike glyphs inside Answer Key lines
+ * such as "(8)" -> "(B)", "(¢)" -> "(C)", "(dD)" -> "(D)", "(DO)" -> "(D)".
+ */
+function normalizeOcrAnswerKeyText(raw: string): string {
+  return raw
+    .replace(/\(\s*[8]\s*\)/g, '(B)')
+    .replace(/\(\s*[©€¢]\s*\)/g, '(C)')
+    .replace(/\(\s*Cc\s*\)/g, '(C)')
+    .replace(/\(\s*(?:dD|DO|P|p|®)\s*\)/g, '(D)')
+    .replace(/\(\s*(?:a|4)\s*\)/g, '(A)')
+    .replace(/\b(\d{1,3})\s+([A-Da-d])\s*[\)\]]/g, '$1 ($2)')
+    .replace(/\b(\d{1,3})\s+[\(\[]\s*([A-Da-d])\s*[\)\]]?(?!\w)/g, '$1 ($2)');
+}
+
+/**
+ * Normalizes OCR glitches on leading option markers inside a question slice.
+ * Used ONLY in OCR mode so text-based PDFs stay 100% untouched.
+ */
+function normalizeOcrOptionItem(item: PositionedItem, xFrac: number): PositionedItem {
+  let s = item.str;
+  if (!s) return item;
+  const trimmed = s.trimStart();
+  const leadPad = s.slice(0, s.length - trimmed.length);
+
+  // Common OCR corruptions right before option text:
+  // "(©)Price", "(€)Single", "(Cc)", "(P)Physical", "(PD)", "(Aa", "(AYHardware", "(Mpata", "(®)", "(8)"
+  if (/^\(\s*[©€¢]\s*\)/.test(trimmed)) {
+    s = leadPad + trimmed.replace(/^\(\s*[©€¢]\s*\)/, '(C) ');
+  } else if (/^\(\s*Cc\s*\)/.test(trimmed)) {
+    s = leadPad + trimmed.replace(/^\(\s*Cc\s*\)/, '(C) ');
+  } else if (/^\(\s*[Pp]\s*\)/.test(trimmed) && xFrac > 0.55) {
+    s = leadPad + trimmed.replace(/^\(\s*[Pp]\s*\)/, '(D) ');
+  } else if (/^\(\s*PD\s*\)/.test(trimmed)) {
+    s = leadPad + trimmed.replace(/^\(\s*PD\s*\)/, '(D) ');
+  } else if (/^\(\s*AY(?=[A-Z])/.test(trimmed)) {
+    s = leadPad + trimmed.replace(/^\(\s*AY/, '(A) ');
+  } else if (/^\(\s*Aa(?=\s|$)/.test(trimmed) && xFrac < 0.25) {
+    s = leadPad + trimmed.replace(/^\(\s*Aa/, '(A) a');
+  } else if (/^\(\s*[Aa](?=[A-Z])/.test(trimmed) && xFrac < 0.25) {
+    s = leadPad + trimmed.replace(/^\(\s*[Aa]/, '(A) ');
+  } else if (/^\(\s*([A-Da-d])\s*\)(?=[A-Za-z0-9])/.test(trimmed)) {
+    s = leadPad + trimmed.replace(/^\(\s*([A-Da-d])\s*\)/, (_m, l: string) => `(${l.toUpperCase()}) `);
+  } else if (/^\(\s*([a-d])\s*\)/.test(trimmed)) {
+    s = leadPad + trimmed.replace(/^\(\s*([a-d])\s*\)/, (_m, l: string) => `(${l.toUpperCase()})`);
+  } else if (/^\(\s*8\s*\)/.test(trimmed) && xFrac > 0.15 && xFrac < 0.65) {
+    s = leadPad + trimmed.replace(/^\(\s*8\s*\)/, '(B) ');
+  } else if (/^[®]$/.test(trimmed) && xFrac > 0.15 && xFrac < 0.65) {
+    s = leadPad + '(B)';
+  } else if (/^\(\s*Mp(?=[a-z])/.test(trimmed) && xFrac < 0.25) {
+    s = leadPad + trimmed.replace(/^\(\s*Mp/, '(A) D');
+  } else if (/^B\)$/.test(trimmed) && xFrac > 0.15 && xFrac < 0.65) {
+    s = leadPad + '(B)';
+  } else if (/^C\)$/.test(trimmed) && xFrac > 0.35 && xFrac < 0.85) {
+    s = leadPad + '(C)';
+  } else if (/^D\)$/.test(trimmed) && xFrac > 0.55) {
+    s = leadPad + '(D)';
+  } else if (/^\(\s*([ABCD])(?=[a-z]{2,})/.test(trimmed)) {
+    // Missing closing paren like "(Aoverall" or "(Bphysical" or "(Dcables"
+    s = leadPad + trimmed.replace(/^\(\s*([ABCD])/, '($1) ');
+  }
+
+  return s === item.str ? item : { ...item, str: s };
+}
+
+/**
+ * Strips any OCR-damaged leading option marker like "(P)", "(€)", "(©)", "(A)", "B)", "(D".
+ */
+function stripAnyOptionMarker(text: string, label: 'A' | 'B' | 'C' | 'D'): string {
+  const cleaned = stripLeadingOptionMarker(text, label)
+    .replace(/^\s*\(\s*[©€¢Pp®8]\s*\)\s*/, '')
+    .replace(/^\s*[®]\s*/, '')
+    .replace(/^\s*\(\s*[A-Da-d]\s*[\)\]]?\s*(?=[A-Z][a-z])/, '')
+    .replace(/^[|~_]+(?=\s|$)/, '')
+    .trim();
+  return cleaned;
+}
+
+/**
+ * OCR-aware MCQ extractor: normalizes Tesseract marker glitches, repairs duplicate
+ * question numbers (e.g. "18." read twice before "20."), and falls back to learned
+ * page-level column X boundaries when 1–2 markers are obscured by a watermark.
+ */
+function extractPageMcqsOcrAware(
+  rawPageItems: PositionedItem[],
+  pageWidth: number
+): string | null {
+  const pageItems = rawPageItems.map((it) =>
+    normalizeOcrOptionItem(it, Math.max(0, Math.min(1, it.x / Math.max(pageWidth, 1))))
+  );
+
+  // First remove header/footer furniture rows
+  const rawRows = groupItemsIntoRows(pageItems, 4.5);
+  const keptItems: PositionedItem[] = [];
+  for (const row of rawRows) {
+    const rowText = joinRowItems(row, 16);
+    if (isHeaderFooterFurniture(rowText)) continue;
+    keptItems.push(...row);
+  }
+
+  const pageTextPreview = rawRows
+    .slice(0, 6)
+    .map((r) => joinRowItems(r, 16))
+    .join('\n');
+  if (/multiple\s+choice\s+(?:correct\s+)?answers?|answer\s*key|answers?\s*sheet/i.test(pageTextPreview)) {
+    return null;
+  }
+
+  // Locate question anchors near the left margin
+  const leftMarginLimit = Math.max(115, pageWidth * 0.2);
+  const contentRows = groupItemsIntoRows(keptItems, 5.0);
+  const qAnchors: { num: number; y: number; x: number }[] = [];
+
+  for (const row of contentRows) {
+    row.sort((a, b) => a.x - b.x);
+    const first = row[0];
+    if (!first || first.x > leftMarginLimit) continue;
+    const rowText = joinRowItems(row, 16);
+    if (/choose\s+the\s+correct\s+answer|marks?\s*=|\(\s*\d+\s*x\s*\d+/i.test(rowText)) continue;
+
+    const m = rowText.match(/^(?:Q(?:uestion)?\.?\s*)?(\d{1,3})\s*[\.\)\:\-]\s*(.+)/i);
+    if (!m) continue;
+    const num = Number(m[1]);
+    if (num < 1 || num > 500) continue;
+    qAnchors.push({ num, y: first.y, x: first.x });
+  }
+
+  if (qAnchors.length < 1) return null;
+
+  // Repair OCR misread question numbers (e.g. 18, 18, 20 -> 18, 19, 20)
+  for (let i = 1; i < qAnchors.length; i++) {
+    const prev = qAnchors[i - 1].num;
+    const curr = qAnchors[i].num;
+    const next = i + 1 < qAnchors.length ? qAnchors[i + 1].num : -1;
+    if (curr === prev && (next === -1 || next === prev + 2)) {
+      qAnchors[i].num = prev + 1;
+    } else if (next === prev + 2 && curr !== prev + 1) {
+      qAnchors[i].num = prev + 1;
+    }
+  }
+
+  // Pass 1: find all questions with complete 4 markers to learn the page's 4-column X layout
+  const slices = qAnchors.map((anchor, i) => {
+    const topY = anchor.y + 9;
+    const bottomY = i + 1 < qAnchors.length ? qAnchors[i + 1].y + 9 : -Infinity;
+    const sliceRaw = keptItems.filter((it) => it.y <= topY && it.y > bottomY);
+    const sliceItems = expandMergedOptionItems(sliceRaw);
+    const markers = findOptionMarkers(sliceItems);
+    return { anchor, sliceItems, markers };
+  });
+
+  const colBList: number[] = [];
+  const colCList: number[] = [];
+  const colDList: number[] = [];
+  for (const s of slices) {
+    if (!s.markers) continue;
+    const [mA, mB, mC, mD] = s.markers;
+    const ys = [mA.y, mB.y, mC.y, mD.y];
+    const ySpread = Math.max(...ys) - Math.min(...ys);
+    if (ySpread <= 28 && mA.x < mB.x - 10 && mB.x < mC.x - 10 && mC.x < mD.x - 10) {
+      colBList.push(mB.x);
+      colCList.push(mC.x);
+      colDList.push(mD.x);
+    }
+  }
+  const median = (arr: number[]) => {
+    if (arr.length === 0) return null;
+    const sorted = [...arr].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  };
+  const learnedColB = median(colBList);
+  const learnedColC = median(colCList);
+  const learnedColD = median(colDList);
+
+  // Pass 2: build formatted MCQ blocks using exact markers first, then learned column fallback
+  const formattedBlocks: string[] = [];
+
+  for (const { anchor, sliceItems, markers } of slices) {
+    if (sliceItems.length === 0) continue;
+
+    if (markers) {
+      const [mA, mB, mC, mD] = markers;
+      const optionTopRef = Math.max(mA.y, mB.y);
+      const ys = [mA.y, mB.y, mC.y, mD.y];
+      const ySpread = Math.max(...ys) - Math.min(...ys);
+      const isFourColumn =
+        ySpread <= 28 && mA.x < mB.x - 10 && mB.x < mC.x - 10 && mC.x < mD.x - 10;
+      const isTwoByTwo =
+        !isFourColumn &&
+        Math.abs(mA.y - mB.y) <= 24 &&
+        Math.abs(mC.y - mD.y) <= 24 &&
+        Math.min(mA.y, mB.y) > Math.max(mC.y, mD.y) + 8;
+
+      const stemThreshold = isFourColumn ? Math.max(...ys) + 6 : optionTopRef + 6;
+      const stemItems = sliceItems.filter((it) => it.y > stemThreshold);
+      const optionBandItems = sliceItems.filter((it) => it.y <= stemThreshold);
+
+      const stemText = joinColumnItems(stemItems)
+        .replace(/^(?:Q(?:uestion)?\.?\s*)?\d{1,3}\s*[\.\)\:\-]\s*/i, '')
+        .trim();
+      if (!stemText) continue;
+
+      const optBuckets: PositionedItem[][] = [[], [], [], []];
+      if (isFourColumn) {
+        const colB = mB.x - 3;
+        const colC = mC.x - 3;
+        const colD = mD.x - 3;
+        for (const it of optionBandItems) {
+          if (it.x < colB) optBuckets[0].push(it);
+          else if (it.x < colC) optBuckets[1].push(it);
+          else if (it.x < colD) optBuckets[2].push(it);
+          else optBuckets[3].push(it);
+        }
+      } else if (isTwoByTwo) {
+        const splitY = (Math.min(mA.y, mB.y) + Math.max(mC.y, mD.y)) / 2 + 2;
+        const topColB = mB.x - 3;
+        const botColD = mD.x - 3;
+        for (const it of optionBandItems) {
+          if (it.y >= splitY) {
+            if (it.x < topColB) optBuckets[0].push(it);
+            else optBuckets[1].push(it);
+          } else {
+            if (it.x < botColD) optBuckets[2].push(it);
+            else optBuckets[3].push(it);
+          }
+        }
+      } else {
+        for (const it of optionBandItems) {
+          if (it.y > (mA.y + mB.y) / 2) optBuckets[0].push(it);
+          else if (it.y > (mB.y + mC.y) / 2) optBuckets[1].push(it);
+          else if (it.y > (mC.y + mD.y) / 2) optBuckets[2].push(it);
+          else optBuckets[3].push(it);
+        }
+      }
+
+      const optTexts = optBuckets.map((bucket, idx) =>
+        stripAnyOptionMarker(joinColumnItems(bucket), OPTION_ORDER[idx])
+      );
+      if (optTexts.every((t) => t.length > 0)) {
+        formattedBlocks.push(
+          [
+            `${anchor.num}. ${stemText}`,
+            `A) ${optTexts[0]}`,
+            `B) ${optTexts[1]}`,
+            `C) ${optTexts[2]}`,
+            `D) ${optTexts[3]}`
+          ].join('\n')
+        );
+        continue;
+      }
+    }
+
+    // Fallback: learned 4-column X boundaries when watermark hid 1–2 option markers
+    if (learnedColB !== null && learnedColC !== null && learnedColD !== null) {
+      const sliceRows = groupItemsIntoRows(sliceItems, 5.5);
+      // Find the first row below the stem that spreads across >= 2 of the 4 columns
+      let optionStartRowIdx = -1;
+      for (let rIdx = 1; rIdx < sliceRows.length; rIdx++) {
+        const r = sliceRows[rIdx];
+        const rowStr = joinRowItems(r, 12);
+        const colsHit = new Set<number>();
+        for (const it of r) {
+          if (it.x < learnedColB - 6) colsHit.add(0);
+          else if (it.x < learnedColC - 6) colsHit.add(1);
+          else if (it.x < learnedColD - 6) colsHit.add(2);
+          else colsHit.add(3);
+        }
+        if (
+          colsHit.size >= 3 ||
+          (colsHit.size >= 2 && /\(\s*[A-Da-d©€¢Pp8]\s*\)/.test(rowStr))
+        ) {
+          optionStartRowIdx = rIdx;
+          break;
+        }
+      }
+
+      if (optionStartRowIdx >= 1) {
+        const stemItems = sliceRows.slice(0, optionStartRowIdx).flat();
+        const optionBandItems = sliceRows.slice(optionStartRowIdx).flat();
+        const stemText = joinColumnItems(stemItems)
+          .replace(/^(?:Q(?:uestion)?\.?\s*)?\d{1,3}\s*[\.\)\:\-]\s*/i, '')
+          .trim();
+        const optBuckets: PositionedItem[][] = [[], [], [], []];
+        for (const it of optionBandItems) {
+          if (it.x < learnedColB - 6) optBuckets[0].push(it);
+          else if (it.x < learnedColC - 6) optBuckets[1].push(it);
+          else if (it.x < learnedColD - 6) optBuckets[2].push(it);
+          else optBuckets[3].push(it);
+        }
+        const optTexts = optBuckets.map((bucket, idx) =>
+          stripAnyOptionMarker(joinColumnItems(bucket), OPTION_ORDER[idx])
+        );
+        if (stemText.length >= 3 && optTexts.every((t) => t.length > 0)) {
+          formattedBlocks.push(
+            [
+              `${anchor.num}. ${stemText}`,
+              `A) ${optTexts[0]}`,
+              `B) ${optTexts[1]}`,
+              `C) ${optTexts[2]}`,
+              `D) ${optTexts[3]}`
+            ].join('\n')
+          );
+        }
+      }
+    }
+  }
+
+  return formattedBlocks.length > 0 ? formattedBlocks.join('\n\n') : null;
+}
+
+/**
  * Runs genuine client-side Tesseract.js OCR (zero API key required) when /api/ocr-mcqs
- * is not configured. Strips watermarks and feeds word bounding boxes directly into the
- * existing layout-aware MCQ extractor.
+ * is unavailable or unconfigured. Strips watermarks, decodes checkerboard black/white
+ * Answer Key tables, and feeds word bounding boxes into the OCR-aware MCQ extractor.
  */
 async function ocrImagesWithTesseract(
   images: OcrImageItem[],
@@ -1471,10 +2012,32 @@ async function ocrImagesWithTesseract(
       const dataUrl = `data:${img.mimeType};base64,${img.data}`;
       const { cleanedDataUrl, width, height } = await preprocessImageDataUrl(dataUrl, false);
 
-      // Recognize with word bounding boxes (blocks enabled in tesseract.js v5/v6)
+      // Recognize with word bounding boxes (blocks enabled in tesseract.js v5–v7)
       const ocrOut = await worker.recognize(cleanedDataUrl, {}, { blocks: true });
       const ocrData = ocrOut.data as unknown as TesseractBlocksResult;
       const rawWords = collectTesseractWords(ocrData);
+      const pageTextRaw = normalizePdfText(ocrData.text || '');
+
+      const isAnswerPage =
+        /multiple\s+choice\s+(?:correct\s+)?answers?|answer\s*key|answers?\s*sheet/i.test(
+          pageTextRaw.slice(0, 260)
+        );
+
+      if (isAnswerPage) {
+        onProgress?.(`Reading Answer Key table on page ${i + 1}...`);
+        const cleanedTableUrl = await cleanCheckerboardAnswerTableToDataUrl(dataUrl);
+        if (cleanedTableUrl) {
+          const tableOut = await worker.recognize(cleanedTableUrl);
+          const cleanedKeyText = normalizeOcrAnswerKeyText(
+            normalizePdfText(tableOut.data.text || '')
+          );
+          pagesText.push(`Multiple Choice Correct Answers\n${cleanedKeyText}`);
+          continue;
+        }
+        // Fallback if answer key is not a checkerboard black/white table
+        pagesText.push(normalizeOcrAnswerKeyText(pageTextRaw));
+        continue;
+      }
 
       // Normalize pixel coordinates into PDF-like ~612pt width with bottom-up Y
       const scale = Math.max(width / 612, 1);
@@ -1494,47 +2057,7 @@ async function ocrImagesWithTesseract(
         };
       });
 
-      const pageTextRaw = normalizePdfText(ocrData.text || '');
-      const isAnswerPage = /multiple\s+choice\s+(?:correct\s+)?answers?|answer\s*key|answers?\s*sheet/i.test(
-        pageTextRaw.slice(0, 260)
-      );
-
-      if (isAnswerPage) {
-        // Second pass for inverted white-on-black question-number cells in checkerboard answer tables
-        onProgress?.(`Reading Answer Key table on page ${i + 1}...`);
-        const { cleanedDataUrl: invDataUrl, width: invW, height: invH } =
-          await preprocessImageDataUrl(dataUrl, true);
-        const invOut = await worker.recognize(invDataUrl, {}, { blocks: true });
-        const invWords = collectTesseractWords(invOut.data as unknown as TesseractBlocksResult);
-        const invScale = Math.max(invW / 612, 1);
-        const invPositioned: PositionedItem[] = invWords
-          .filter((w) => /^\d{1,3}$/.test((w.text || '').trim()))
-          .map((w) => {
-            const bbox = w.bbox!;
-            const x = bbox.x0 / invScale;
-            const endX = bbox.x1 / invScale;
-            const y = (invH - bbox.y1) / invScale;
-            const wordH = Math.max(1, (bbox.y1 - bbox.y0) / invScale);
-            return {
-              str: (w.text || '').trim(),
-              x,
-              y,
-              width: Math.max(1, endX - x),
-              height: wordH,
-              endX
-            };
-          });
-
-        const merged = [...positioned, ...invPositioned];
-        const rows = groupItemsIntoRows(merged, 6);
-        const lines = rows
-          .map((r) => joinRowItems(r, 12))
-          .filter((l) => l && !isHeaderFooterFurniture(l));
-        pagesText.push(lines.join('\n'));
-        continue;
-      }
-
-      const structured = extractPageMcqsLayoutAware(positioned, width / scale);
+      const structured = extractPageMcqsOcrAware(positioned, width / scale);
       if (structured) {
         pagesText.push(structured);
       } else {
@@ -1557,7 +2080,7 @@ async function ocrImagesWithTesseract(
 /**
  * Runs batched OCR on a scanned / image-only PDF by rendering pages to JPEG images
  * and sending 2 pages at a time to /api/ocr-mcqs. Automatically falls back to
- * real browser-side Tesseract.js OCR if the server OCR key is not configured (HTTP 503).
+ * real browser-side Tesseract.js OCR if the server OCR endpoint is unavailable or unconfigured.
  */
 export async function ocrScannedPdfMcqs(
   file: File,
@@ -1570,8 +2093,8 @@ export async function ocrScannedPdfMcqs(
 }> {
   onProgress?.('Scanned PDF detected — rendering pages for OCR...');
   const { images, pageCount } = await renderPdfPagesToImages(file, {
-    maxWidth: 1600,
-    quality: 0.82,
+    maxWidth: 2200,
+    quality: 0.88,
     onProgress: (done, total) => {
       onProgress?.(`Preparing page ${done} of ${total} for OCR...`);
     }
