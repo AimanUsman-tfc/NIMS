@@ -14,9 +14,12 @@ import {
 import {
   extractTextFromPdf,
   normalizeQuestionKey,
+  ocrImageFilesMcqs,
+  ocrScannedPdfMcqs,
   parseAnswerKeyText,
   parsePdfMcqsWithAnswerKey,
-  type ParsedPdfQuestion
+  type ParsedPdfQuestion,
+  type PdfMcqParseResult
 } from '../utils/pdfMcqParser';
 import type { ParsedMcq } from '../utils/examHelpers';
 
@@ -51,10 +54,11 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
   const [showKeyTool, setShowKeyTool] = useState(false);
   const [showUnmatchedOnly, setShowUnmatchedOnly] = useState(false);
   const [duplicateInPdfCount, setDuplicateInPdfCount] = useState(0);
+  const [readingStatus, setReadingStatus] = useState('');
+  const [ocrEngine, setOcrEngine] = useState<'none' | 'cloud' | 'local'>('none');
 
-  const applyParsedText = (raw: string) => {
-    const result = parsePdfMcqsWithAnswerKey(raw);
-    setExtractedText(raw);
+  const applyParseResult = (result: PdfMcqParseResult, rawPreview: string) => {
+    setExtractedText(rawPreview);
     setParsedQuestions(result.questions);
     setAnswerKeyFound(result.answerKeyFound);
     setTotalAnswerKeys(Object.keys(result.answerKeyMap).length);
@@ -68,11 +72,16 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     }
     if (result.questions.length === 0) {
       setErrorMsg(
-        'No 4-option MCQs were detected in this PDF. Open "View / Edit Extracted Text" below to check formatting (e.g. 1. Question, A-D options, and Answer Key at the end).'
+        'No 4-option MCQs were detected. Open "View / Edit Extracted Text" below to check formatting (e.g. 1. Question, A-D options, and Answer Key at the end).'
       );
     } else {
       setErrorMsg('');
     }
+  };
+
+  const applyParsedText = (raw: string) => {
+    const result = parsePdfMcqsWithAnswerKey(raw);
+    applyParseResult(result, raw);
   };
 
   const handleApplyManualAnswerKey = () => {
@@ -126,24 +135,40 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     );
   };
 
-  const handleFileSelected = async (file: File | null) => {
-    if (!file) return;
+  const handleFilesSelected = async (fileList: FileList | File[] | null) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) return;
     setErrorMsg('');
 
-    const isPdf =
-      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    if (!isPdf) {
-      setErrorMsg('Please select a valid PDF file (.pdf).');
+    const imageFiles = files.filter(
+      (f) =>
+        ['image/jpeg', 'image/png', 'image/webp'].includes(f.type.toLowerCase()) ||
+        /\.(jpe?g|png|webp)$/i.test(f.name)
+    );
+    const pdfFile = files.find(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+    );
+
+    if (!pdfFile && imageFiles.length === 0) {
+      setErrorMsg('Please select a PDF file (.pdf) or exam paper image (.jpg, .png, .webp).');
       return;
     }
 
-    if (file.size > MAX_PDF_BYTES) {
+    if (pdfFile && pdfFile.size > MAX_PDF_BYTES) {
       setErrorMsg('PDF file is too large. Please upload a file smaller than 15 MB.');
       return;
     }
 
     setIsReading(true);
-    setFileName(file.name);
+    setReadingStatus(pdfFile ? 'Reading PDF text...' : 'Preparing image(s) for OCR...');
+    setOcrEngine('none');
+    setFileName(
+      pdfFile
+        ? pdfFile.name
+        : imageFiles.length === 1
+        ? imageFiles[0].name
+        : `${imageFiles.length} exam images`
+    );
     setParsedQuestions([]);
     setExtractedText('');
     setPageCount(0);
@@ -151,24 +176,44 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setTotalAnswerKeys(0);
 
     try {
-      const { text, pageCount: pages } = await extractTextFromPdf(file);
-      setPageCount(pages);
+      if (pdfFile) {
+        const { text, pageCount: pages } = await extractTextFromPdf(pdfFile);
+        setPageCount(pages);
 
-      if (!text || text.trim().length < 20) {
-        setErrorMsg(
-          'No selectable text found in this PDF. Scanned/image-only PDFs cannot be read automatically—please upload a text-based PDF.'
-        );
-        return;
+        if (!text || text.trim().length < 20) {
+          // Automatically run OCR on scanned / image-only PDFs
+          const { result, rawPreviewText, ocrEngine: engine } = await ocrScannedPdfMcqs(
+            pdfFile,
+            setReadingStatus
+          );
+          setOcrEngine(engine);
+          applyParseResult(result, rawPreviewText);
+          return;
+        }
+
+        applyParsedText(text);
+      } else {
+        const {
+          result,
+          pageCount: count,
+          rawPreviewText,
+          ocrEngine: engine
+        } = await ocrImageFilesMcqs(imageFiles, setReadingStatus);
+        setOcrEngine(engine);
+        setPageCount(count);
+        applyParseResult(result, rawPreviewText);
       }
-
-      applyParsedText(text);
     } catch (err) {
-      console.error('PDF parse error:', err);
+      console.error('PDF/Image parse error:', err);
+      const msg = err instanceof Error ? err.message : '';
       setErrorMsg(
-        'Failed to read this PDF file. Please make sure it is not password-protected or corrupted.'
+        msg && /OCR|API key|rate limit|quota|Permission|configured/i.test(msg)
+          ? msg
+          : 'Failed to read this file. Please make sure it is not password-protected or corrupted.'
       );
     } finally {
       setIsReading(false);
+      setReadingStatus('');
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -187,6 +232,8 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setShowKeyTool(false);
     setShowUnmatchedOnly(false);
     setDuplicateInPdfCount(0);
+    setReadingStatus('');
+    setOcrEngine('none');
     setErrorMsg('');
     setShowRawText(false);
     if (fileInputRef.current) {
@@ -253,9 +300,10 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,application/pdf"
+        multiple
+        accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
         className="hidden"
-        onChange={(e) => handleFileSelected(e.target.files?.[0] || null)}
+        onChange={(e) => handleFilesSelected(e.target.files)}
       />
 
       {/* Drag & Drop Upload Box */}
@@ -277,8 +325,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
         onDrop={(e) => {
           e.preventDefault();
           setIsDragging(false);
-          const dropped = e.dataTransfer.files?.[0] || null;
-          handleFileSelected(dropped);
+          handleFilesSelected(e.dataTransfer.files);
         }}
         className={`border-2 border-dashed rounded-xl p-5 text-center transition-colors cursor-pointer ${
           isDragging
@@ -289,7 +336,9 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
         {isReading ? (
           <div className="py-3 flex flex-col items-center gap-2 text-indigo-700">
             <Loader2 className="w-6 h-6 animate-spin" />
-            <p className="text-xs font-semibold">Reading PDF &amp; matching Answer Key...</p>
+            <p className="text-xs font-semibold">
+              {readingStatus || 'Reading PDF & matching Answer Key...'}
+            </p>
           </div>
         ) : (
           <div className="py-1 flex flex-col items-center gap-2">
@@ -298,10 +347,10 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
             </div>
             <div>
               <p className="text-xs font-semibold text-slate-800">
-                Click to upload or drag &amp; drop MCQ PDF
+                Click to upload or drag &amp; drop MCQ PDF or Paper Photo
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Supports MCQs (A–D) at the start &amp; Answer Key at the end (e.g. 1. B, 2. C)
+                Supports text PDFs, scanned/image PDFs (auto OCR), &amp; Answer Key at the end
               </p>
             </div>
           </div>
@@ -365,6 +414,11 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
               </span>
             </div>
             <p className="text-[11px] opacity-90">
+              {ocrEngine === 'cloud'
+                ? 'Scanned pages read via OCR. '
+                : ocrEngine === 'local'
+                ? 'Scanned pages read via local browser OCR (please review wording & answer key). '
+                : ''}
               {answerKeyFound
                 ? `Answer Key detected at end (${totalAnswerKeys} keys). Click A–D on any item below to adjust before importing.`
                 : unmatchedCount > 0

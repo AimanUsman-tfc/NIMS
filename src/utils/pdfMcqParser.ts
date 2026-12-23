@@ -1105,3 +1105,565 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
     rawAnswerKeySnippet
   };
 }
+
+interface OcrImageItem {
+  mimeType: string;
+  data: string;
+  pageNumber?: number;
+}
+
+interface OcrApiQuestion {
+  questionNumber: number;
+  question: string;
+  options: string[];
+}
+
+interface OcrApiAnswerEntry {
+  questionNumber: number;
+  answer: string;
+}
+
+interface OcrApiResponse {
+  questions?: OcrApiQuestion[];
+  answerKey?: OcrApiAnswerEntry[];
+  error?: string;
+}
+
+/**
+ * Renders every page of a PDF onto an offscreen canvas and encodes crisp JPEG base64 images
+ * for OCR scanning (handles scanned / image-only PDFs with zero selectable text).
+ */
+export async function renderPdfPagesToImages(
+  file: File,
+  options?: {
+    maxWidth?: number;
+    quality?: number;
+    onProgress?: (done: number, total: number) => void;
+  }
+): Promise<{ images: OcrImageItem[]; pageCount: number }> {
+  const maxWidth = options?.maxWidth ?? 1600;
+  const quality = options?.quality ?? 0.82;
+  const arrayBuffer = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+  const pdf = await loadingTask.promise;
+
+  const images: OcrImageItem[] = [];
+  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const targetScale = Math.min(2.0, Math.max(1.2, maxWidth / Math.max(baseViewport.width, 1)));
+    const viewport = page.getViewport({ scale: targetScale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not initialize canvas for PDF rendering.');
+    }
+
+    // Fill white background so transparent/masked PDF layers stay crisp
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    const base64Data = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl;
+    images.push({
+      mimeType: 'image/jpeg',
+      data: base64Data,
+      pageNumber: pageNum
+    });
+
+    canvas.width = 0;
+    canvas.height = 0;
+    options?.onProgress?.(pageNum, pdf.numPages);
+  }
+
+  return { images, pageCount: pdf.numPages };
+}
+
+function buildOcrParseResult(
+  rawQuestions: OcrApiQuestion[],
+  rawAnswers: OcrApiAnswerEntry[]
+): { result: PdfMcqParseResult; rawPreviewText: string } {
+  const answerKeyMap: Record<number, number> = {};
+  for (const entry of rawAnswers) {
+    const letter = (entry.answer || '').replace(/[^A-Da-d]/g, '').toUpperCase();
+    const idx = LETTER_TO_INDEX[letter];
+    if (entry.questionNumber >= 1 && entry.questionNumber <= 500 && idx !== undefined) {
+      answerKeyMap[entry.questionNumber] = idx;
+    }
+  }
+
+  const sortedQuestions = [...rawQuestions].sort((a, b) => a.questionNumber - b.questionNumber);
+  const parsed: ParsedPdfQuestion[] = [];
+  const seenKeys = new Set<string>();
+  let duplicateInPdfCount = 0;
+
+  for (const item of sortedQuestions) {
+    const qText = (item.question || '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+    const opts = Array.isArray(item.options)
+      ? item.options.map((o) => (o || '').replace(/\s+/g, ' ').trim().slice(0, 400))
+      : [];
+    if (qText.length < 3 || opts.length !== 4 || opts.some((o) => o.length === 0)) continue;
+
+    const dedupeKey = normalizeQuestionKey(qText);
+    if (dedupeKey && seenKeys.has(dedupeKey)) {
+      duplicateInPdfCount++;
+      continue;
+    }
+    if (dedupeKey) seenKeys.add(dedupeKey);
+
+    const keyAns = answerKeyMap[item.questionNumber];
+    parsed.push({
+      questionNumber: item.questionNumber,
+      question: qText,
+      options: opts,
+      correctIndex: keyAns !== undefined ? keyAns : 0,
+      answerSource: keyAns !== undefined ? 'answer_key' : 'unmatched'
+    });
+  }
+
+  const answerKeyFound = Object.keys(answerKeyMap).length > 0;
+  const initialMatched = parsed.filter((q) => q.answerSource !== 'unmatched').length;
+  if (
+    initialMatched === 0 &&
+    answerKeyFound &&
+    Object.keys(answerKeyMap).length >= Math.min(3, parsed.length)
+  ) {
+    const keyEntriesCount = Object.keys(answerKeyMap).length;
+    if (
+      keyEntriesCount === parsed.length ||
+      (keyEntriesCount >= parsed.length && answerKeyMap[1] !== undefined)
+    ) {
+      parsed.forEach((q, idx) => {
+        const seqAns = answerKeyMap[idx + 1];
+        if (seqAns !== undefined) {
+          q.correctIndex = seqAns;
+          q.answerSource = 'answer_key';
+        }
+      });
+    }
+  }
+
+  const matchedCount = parsed.filter((q) => q.answerSource !== 'unmatched').length;
+  const unmatchedCount = parsed.length - matchedCount;
+
+  const keyNumbers = Object.keys(answerKeyMap)
+    .map(Number)
+    .sort((a, b) => a - b);
+  const rawAnswerKeySnippet = keyNumbers
+    .map((num) => `${num}. ${OPTION_ORDER[answerKeyMap[num]]}`)
+    .join('  ');
+
+  const questionBlocks = parsed.map((q) =>
+    [
+      `${q.questionNumber}. ${q.question}`,
+      `A) ${q.options[0]}`,
+      `B) ${q.options[1]}`,
+      `C) ${q.options[2]}`,
+      `D) ${q.options[3]}`
+    ].join('\n')
+  );
+  const previewSections = [...questionBlocks];
+  if (rawAnswerKeySnippet) {
+    previewSections.push(`Answer Key\n${rawAnswerKeySnippet}`);
+  }
+
+  return {
+    result: {
+      questions: parsed,
+      answerKeyMap,
+      answerKeyFound,
+      matchedCount,
+      unmatchedCount,
+      duplicateInPdfCount,
+      rawAnswerKeySnippet
+    },
+    rawPreviewText: previewSections.join('\n\n')
+  };
+}
+
+async function postOcrBatch(
+  images: OcrImageItem[]
+): Promise<{ status: number; payload: OcrApiResponse }> {
+  const res = await fetch('/api/ocr-mcqs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ images })
+  });
+
+  const payload = (await res.json().catch(() => ({}))) as OcrApiResponse;
+  return { status: res.status, payload };
+}
+
+/**
+ * Strips light watermarks (e.g. faint blue/gray institute logos) and sharpens dark text
+ * on an offscreen canvas so browser OCR reads cleanly.
+ */
+function preprocessImageDataUrl(
+  dataUrl: string,
+  invertDarkRegions = false
+): Promise<{ cleanedDataUrl: string; width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Could not initialize image preprocessing canvas.'));
+        return;
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0);
+
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const data = imageData.data;
+      const w = canvas.width;
+      const h = canvas.height;
+      if (invertDarkRegions) {
+        // Only invert horizontal rows that actually contain dark table cells (black fill)
+        // so empty white margins stay white instead of turning into a giant black page.
+        for (let y = 0; y < h; y++) {
+          let darkCount = 0;
+          const rowStart = y * w * 4;
+          for (let x = 0; x < w; x += 2) {
+            const idx = rowStart + x * 4;
+            const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+            if (luma < 80) darkCount++;
+          }
+          const isTableRow = darkCount / (w / 2) >= 0.08;
+          if (!isTableRow) {
+            for (let x = 0; x < w; x++) {
+              const idx = rowStart + x * 4;
+              data[idx] = 255;
+              data[idx + 1] = 255;
+              data[idx + 2] = 255;
+              data[idx + 3] = 255;
+            }
+            continue;
+          }
+          // Precompute nearest dark pixel distance from left and right within this row
+          const distLeft = new Uint16Array(w);
+          const distRight = new Uint16Array(w);
+          let lastDark = 9999;
+          for (let x = 0; x < w; x++) {
+            const idx = rowStart + x * 4;
+            const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+            if (luma < 80) lastDark = 0;
+            else lastDark = Math.min(9999, lastDark + 1);
+            distLeft[x] = lastDark;
+          }
+          lastDark = 9999;
+          for (let x = w - 1; x >= 0; x--) {
+            const idx = rowStart + x * 4;
+            const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+            if (luma < 80) lastDark = 0;
+            else lastDark = Math.min(9999, lastDark + 1);
+            distRight[x] = lastDark;
+          }
+          for (let x = 0; x < w; x++) {
+            const idx = rowStart + x * 4;
+            const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+            const insideDarkCell = distLeft[x] <= 24 && distRight[x] <= 24 && distLeft[x] + distRight[x] <= 36;
+            const val = insideDarkCell && luma > 130 ? 0 : 255;
+            data[idx] = val;
+            data[idx + 1] = val;
+            data[idx + 2] = val;
+            data[idx + 3] = 255;
+          }
+        }
+      } else {
+        for (let i = 0; i < data.length; i += 4) {
+          const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          // Erase light gray/blue watermarks (>165), sharpen dark printed text (<120)
+          let val: number;
+          if (luma > 165) val = 255;
+          else if (luma < 120) val = 0;
+          else val = Math.round(((luma - 120) / 45) * 255);
+          data[i] = val;
+          data[i + 1] = val;
+          data[i + 2] = val;
+          data[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(imageData, 0, 0);
+
+      const cleanedDataUrl = canvas.toDataURL('image/png');
+      const result = { cleanedDataUrl, width: canvas.width, height: canvas.height };
+      canvas.width = 0;
+      canvas.height = 0;
+      resolve(result);
+    };
+    img.onerror = () => reject(new Error('Failed to load page image for OCR.'));
+    img.src = dataUrl;
+  });
+}
+
+interface TesseractWordLike {
+  text?: string;
+  bbox?: { x0: number; y0: number; x1: number; y1: number };
+}
+
+interface TesseractBlocksResult {
+  text?: string;
+  blocks?: Array<{
+    paragraphs?: Array<{
+      lines?: Array<{
+        words?: TesseractWordLike[];
+      }>;
+    }>;
+  }>;
+}
+
+function collectTesseractWords(data: TesseractBlocksResult): TesseractWordLike[] {
+  const words: TesseractWordLike[] = [];
+  for (const block of data.blocks ?? []) {
+    for (const para of block.paragraphs ?? []) {
+      for (const line of para.lines ?? []) {
+        for (const w of line.words ?? []) {
+          if (w.text && w.text.trim() && w.bbox) {
+            words.push(w);
+          }
+        }
+      }
+    }
+  }
+  return words;
+}
+
+/**
+ * Runs genuine client-side Tesseract.js OCR (zero API key required) when /api/ocr-mcqs
+ * is not configured. Strips watermarks and feeds word bounding boxes directly into the
+ * existing layout-aware MCQ extractor.
+ */
+async function ocrImagesWithTesseract(
+  images: OcrImageItem[],
+  onProgress?: (status: string) => void
+): Promise<{ result: PdfMcqParseResult; rawPreviewText: string }> {
+  onProgress?.('Loading local browser OCR engine...');
+  const { createWorker } = await import('tesseract.js');
+  const worker = await createWorker('eng');
+
+  const pagesText: string[] = [];
+  try {
+    for (let i = 0; i < images.length; i++) {
+      const img = images[i];
+      onProgress?.(`Running browser OCR on page ${i + 1} of ${images.length}...`);
+      const dataUrl = `data:${img.mimeType};base64,${img.data}`;
+      const { cleanedDataUrl, width, height } = await preprocessImageDataUrl(dataUrl, false);
+
+      // Recognize with word bounding boxes (blocks enabled in tesseract.js v5/v6)
+      const ocrOut = await worker.recognize(cleanedDataUrl, {}, { blocks: true });
+      const ocrData = ocrOut.data as unknown as TesseractBlocksResult;
+      const rawWords = collectTesseractWords(ocrData);
+
+      // Normalize pixel coordinates into PDF-like ~612pt width with bottom-up Y
+      const scale = Math.max(width / 612, 1);
+      const positioned: PositionedItem[] = rawWords.map((w) => {
+        const bbox = w.bbox!;
+        const x = bbox.x0 / scale;
+        const endX = bbox.x1 / scale;
+        const y = (height - bbox.y1) / scale;
+        const wordH = Math.max(1, (bbox.y1 - bbox.y0) / scale);
+        return {
+          str: normalizePdfText(w.text || ''),
+          x,
+          y,
+          width: Math.max(1, endX - x),
+          height: wordH,
+          endX
+        };
+      });
+
+      const pageTextRaw = normalizePdfText(ocrData.text || '');
+      const isAnswerPage = /multiple\s+choice\s+(?:correct\s+)?answers?|answer\s*key|answers?\s*sheet/i.test(
+        pageTextRaw.slice(0, 260)
+      );
+
+      if (isAnswerPage) {
+        // Second pass for inverted white-on-black question-number cells in checkerboard answer tables
+        onProgress?.(`Reading Answer Key table on page ${i + 1}...`);
+        const { cleanedDataUrl: invDataUrl, width: invW, height: invH } =
+          await preprocessImageDataUrl(dataUrl, true);
+        const invOut = await worker.recognize(invDataUrl, {}, { blocks: true });
+        const invWords = collectTesseractWords(invOut.data as unknown as TesseractBlocksResult);
+        const invScale = Math.max(invW / 612, 1);
+        const invPositioned: PositionedItem[] = invWords
+          .filter((w) => /^\d{1,3}$/.test((w.text || '').trim()))
+          .map((w) => {
+            const bbox = w.bbox!;
+            const x = bbox.x0 / invScale;
+            const endX = bbox.x1 / invScale;
+            const y = (invH - bbox.y1) / invScale;
+            const wordH = Math.max(1, (bbox.y1 - bbox.y0) / invScale);
+            return {
+              str: (w.text || '').trim(),
+              x,
+              y,
+              width: Math.max(1, endX - x),
+              height: wordH,
+              endX
+            };
+          });
+
+        const merged = [...positioned, ...invPositioned];
+        const rows = groupItemsIntoRows(merged, 6);
+        const lines = rows
+          .map((r) => joinRowItems(r, 12))
+          .filter((l) => l && !isHeaderFooterFurniture(l));
+        pagesText.push(lines.join('\n'));
+        continue;
+      }
+
+      const structured = extractPageMcqsLayoutAware(positioned, width / scale);
+      if (structured) {
+        pagesText.push(structured);
+      } else {
+        const rows = groupItemsIntoRows(positioned, 5);
+        const lines = rows
+          .map((r) => joinRowItems(r, 14))
+          .filter((l) => l && !isHeaderFooterFurniture(l));
+        pagesText.push(lines.length > 0 ? lines.join('\n') : pageTextRaw);
+      }
+    }
+  } finally {
+    await worker.terminate();
+  }
+
+  const combinedText = pagesText.join('\n\n').trim();
+  const result = parsePdfMcqsWithAnswerKey(combinedText);
+  return { result, rawPreviewText: combinedText };
+}
+
+/**
+ * Runs batched OCR on a scanned / image-only PDF by rendering pages to JPEG images
+ * and sending 2 pages at a time to /api/ocr-mcqs. Automatically falls back to
+ * real browser-side Tesseract.js OCR if the server OCR key is not configured (HTTP 503).
+ */
+export async function ocrScannedPdfMcqs(
+  file: File,
+  onProgress?: (status: string) => void
+): Promise<{
+  result: PdfMcqParseResult;
+  pageCount: number;
+  rawPreviewText: string;
+  ocrEngine: 'cloud' | 'local';
+}> {
+  onProgress?.('Scanned PDF detected — rendering pages for OCR...');
+  const { images, pageCount } = await renderPdfPagesToImages(file, {
+    maxWidth: 1600,
+    quality: 0.82,
+    onProgress: (done, total) => {
+      onProgress?.(`Preparing page ${done} of ${total} for OCR...`);
+    }
+  });
+
+  const batchSize = 2;
+  const allQuestions: OcrApiQuestion[] = [];
+  const allAnswers: OcrApiAnswerEntry[] = [];
+
+  for (let i = 0; i < images.length; i += batchSize) {
+    const batch = images.slice(i, i + batchSize);
+    const startPage = i + 1;
+    const endPage = Math.min(i + batch.length, pageCount);
+    const label = startPage === endPage ? `page ${startPage}` : `pages ${startPage}–${endPage}`;
+    onProgress?.(`Scanning ${label} of ${pageCount} with OCR...`);
+
+    const { status, payload } = await postOcrBatch(batch);
+    if (status === 503 && i === 0) {
+      // Server OCR key is not configured — run real client-side Tesseract.js OCR instead
+      const localOut = await ocrImagesWithTesseract(images, onProgress);
+      return { ...localOut, pageCount, ocrEngine: 'local' };
+    }
+    if (status < 200 || status >= 300) {
+      throw new Error(payload.error || `OCR request failed (HTTP ${status}).`);
+    }
+    if (Array.isArray(payload.questions)) {
+      allQuestions.push(...payload.questions);
+    }
+    if (Array.isArray(payload.answerKey)) {
+      allAnswers.push(...payload.answerKey);
+    }
+  }
+
+  onProgress?.('Matching questions with Answer Key...');
+  const { result, rawPreviewText } = buildOcrParseResult(allQuestions, allAnswers);
+  return { result, pageCount, rawPreviewText, ocrEngine: 'cloud' };
+}
+
+function fileToBase64Image(file: File): Promise<OcrImageItem> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = result.includes(',') ? result.slice(result.indexOf(',') + 1) : result;
+      const mimeType =
+        file.type && ['image/jpeg', 'image/png', 'image/webp'].includes(file.type.toLowerCase())
+          ? file.type.toLowerCase()
+          : 'image/jpeg';
+      resolve({ mimeType, data: base64 });
+    };
+    reader.onerror = () => reject(new Error(`Failed to read image: ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Runs OCR on one or more uploaded exam paper images (JPG/PNG/WebP).
+ * Automatically falls back to browser-side Tesseract.js OCR if /api/ocr-mcqs returns 503.
+ */
+export async function ocrImageFilesMcqs(
+  files: File[],
+  onProgress?: (status: string) => void
+): Promise<{
+  result: PdfMcqParseResult;
+  pageCount: number;
+  rawPreviewText: string;
+  ocrEngine: 'cloud' | 'local';
+}> {
+  const images: OcrImageItem[] = [];
+  for (let i = 0; i < files.length; i++) {
+    onProgress?.(`Preparing image ${i + 1} of ${files.length}...`);
+    const item = await fileToBase64Image(files[i]);
+    item.pageNumber = i + 1;
+    images.push(item);
+  }
+
+  const batchSize = 2;
+  const allQuestions: OcrApiQuestion[] = [];
+  const allAnswers: OcrApiAnswerEntry[] = [];
+
+  for (let i = 0; i < images.length; i += batchSize) {
+    const batch = images.slice(i, i + batchSize);
+    const startIdx = i + 1;
+    const endIdx = Math.min(i + batch.length, images.length);
+    const label = startIdx === endIdx ? `image ${startIdx}` : `images ${startIdx}–${endIdx}`;
+    onProgress?.(`Scanning ${label} of ${images.length} with OCR...`);
+
+    const { status, payload } = await postOcrBatch(batch);
+    if (status === 503 && i === 0) {
+      const localOut = await ocrImagesWithTesseract(images, onProgress);
+      return { ...localOut, pageCount: images.length, ocrEngine: 'local' };
+    }
+    if (status < 200 || status >= 300) {
+      throw new Error(payload.error || `OCR request failed (HTTP ${status}).`);
+    }
+    if (Array.isArray(payload.questions)) {
+      allQuestions.push(...payload.questions);
+    }
+    if (Array.isArray(payload.answerKey)) {
+      allAnswers.push(...payload.answerKey);
+    }
+  }
+
+  onProgress?.('Matching questions with Answer Key...');
+  const { result, rawPreviewText } = buildOcrParseResult(allQuestions, allAnswers);
+  return { result, pageCount: images.length, rawPreviewText, ocrEngine: 'cloud' };
+}
+
