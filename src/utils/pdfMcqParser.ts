@@ -1288,15 +1288,28 @@ function buildOcrParseResult(
 
 async function postOcrBatch(
   images: OcrImageItem[]
-): Promise<{ status: number; payload: OcrApiResponse }> {
-  const res = await fetch('/api/ocr-mcqs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ images })
-  });
+): Promise<{ status: number; payload: OcrApiResponse; backendUnavailable: boolean }> {
+  try {
+    const res = await fetch('/api/ocr-mcqs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ images })
+    });
 
-  const payload = (await res.json().catch(() => ({}))) as OcrApiResponse;
-  return { status: res.status, payload };
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+    const payload = isJson ? ((await res.json().catch(() => ({}))) as OcrApiResponse) : {};
+    const backendUnavailable =
+      res.status === 404 ||
+      res.status === 405 ||
+      res.status === 501 ||
+      res.status === 503 ||
+      (res.ok && !isJson);
+
+    return { status: res.status, payload, backendUnavailable };
+  } catch {
+    return { status: 0, payload: {}, backendUnavailable: true };
+  }
 }
 
 /**
@@ -1575,9 +1588,9 @@ export async function ocrScannedPdfMcqs(
     const label = startPage === endPage ? `page ${startPage}` : `pages ${startPage}–${endPage}`;
     onProgress?.(`Scanning ${label} of ${pageCount} with OCR...`);
 
-    const { status, payload } = await postOcrBatch(batch);
-    if (status === 503 && i === 0) {
-      // Server OCR key is not configured — run real client-side Tesseract.js OCR instead
+    const { status, payload, backendUnavailable } = await postOcrBatch(batch);
+    if (backendUnavailable && i === 0) {
+      // Server OCR endpoint is missing (404/static host) or unconfigured (503) — run real client-side Tesseract.js OCR
       const localOut = await ocrImagesWithTesseract(images, onProgress);
       return { ...localOut, pageCount, ocrEngine: 'local' };
     }
@@ -1616,7 +1629,7 @@ function fileToBase64Image(file: File): Promise<OcrImageItem> {
 
 /**
  * Runs OCR on one or more uploaded exam paper images (JPG/PNG/WebP).
- * Automatically falls back to browser-side Tesseract.js OCR if /api/ocr-mcqs returns 503.
+ * Automatically falls back to browser-side Tesseract.js OCR if /api/ocr-mcqs is unavailable.
  */
 export async function ocrImageFilesMcqs(
   files: File[],
@@ -1646,8 +1659,8 @@ export async function ocrImageFilesMcqs(
     const label = startIdx === endIdx ? `image ${startIdx}` : `images ${startIdx}–${endIdx}`;
     onProgress?.(`Scanning ${label} of ${images.length} with OCR...`);
 
-    const { status, payload } = await postOcrBatch(batch);
-    if (status === 503 && i === 0) {
+    const { status, payload, backendUnavailable } = await postOcrBatch(batch);
+    if (backendUnavailable && i === 0) {
       const localOut = await ocrImagesWithTesseract(images, onProgress);
       return { ...localOut, pageCount: images.length, ocrEngine: 'local' };
     }
