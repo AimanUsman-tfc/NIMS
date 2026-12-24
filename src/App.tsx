@@ -13,6 +13,7 @@ import {
   doc,
   setDoc,
   addDoc,
+  updateDoc,
   deleteDoc,
   getDoc,
   getDocs,
@@ -2822,6 +2823,56 @@ export default function App() {
   // ==========================================
   // 6. TEST ROOMS, QUESTION BANK & CSV EXPORT
   // ==========================================
+  const handleUpdateQuestion = async (
+    qId: string,
+    payload: { topic: string; question: string; options: string[]; correctIndex: number }
+  ): Promise<boolean> => {
+    const targetQ = questions.find((q) => q.id === qId);
+    if (!targetQ) {
+      showToast('Question not found.', 'error');
+      return false;
+    }
+    if (loggedInAdmin && loggedInAdmin.role !== 'power' && !doesAdminOwnItem(targetQ, loggedInAdmin)) {
+      showToast('You can only edit your own questions.', 'error');
+      return false;
+    }
+
+    const cleanTopic = payload.topic.trim().slice(0, 120);
+    const cleanQuestion = payload.question.trim().slice(0, 1000);
+    const cleanOptions = payload.options.slice(0, 4).map((o) => o.trim().slice(0, 400));
+    const cleanCorrect = Math.max(0, Math.min(3, Math.floor(Number(payload.correctIndex) || 0)));
+
+    if (!cleanTopic || cleanQuestion.length < 3 || cleanOptions.length !== 4 || cleanOptions.some((o) => !o)) {
+      showToast('Please enter a topic, question (3+ chars), and all 4 options.', 'error');
+      return false;
+    }
+
+    if (user && isFirebaseAdmin) {
+      try {
+        await updateDoc(doc(db, 'questions', qId), {
+          topic: cleanTopic,
+          question: cleanQuestion,
+          options: cleanOptions,
+          correctIndex: cleanCorrect
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `questions/${qId}`);
+        return false;
+      }
+    } else {
+      setQuestions((prev) =>
+        prev.map((q) =>
+          q.id === qId
+            ? { ...q, topic: cleanTopic, question: cleanQuestion, options: cleanOptions, correctIndex: cleanCorrect }
+            : q
+        )
+      );
+    }
+
+    showToast('Question updated in Question Bank.', 'success');
+    return true;
+  };
+
   const handleDeleteQuestion = async (qId: string) => {
     if (loggedInAdmin && loggedInAdmin.role !== 'power') {
       const targetQ = questions.find((q) => q.id === qId);
@@ -3731,6 +3782,7 @@ export default function App() {
             newQCorrect={newQCorrect}
             setNewQCorrect={setNewQCorrect}
             handleAddSingleQuestion={handleAddSingleQuestion}
+            handleUpdateQuestion={handleUpdateQuestion}
             handleDeleteQuestion={handleDeleteQuestion}
           />
         ) : (
@@ -3847,6 +3899,7 @@ export default function App() {
             newQCorrect={newQCorrect}
             setNewQCorrect={setNewQCorrect}
             handleAddSingleQuestion={handleAddSingleQuestion}
+            handleUpdateQuestion={handleUpdateQuestion}
             handleDeleteQuestion={handleDeleteQuestion}
             newSubName={newSubName}
             setNewSubName={setNewSubName}

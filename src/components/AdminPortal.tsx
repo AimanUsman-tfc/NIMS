@@ -34,6 +34,7 @@ import { formatTime, ParsedMcq } from '../utils/examHelpers';
 import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
 import { AiPasteMcqPanel } from './AiPasteMcqPanel';
+import { ManualMcqForm } from './ManualMcqForm';
 import { MathText, isRtlText } from './MathText';
 import type {
   AdminTab,
@@ -150,6 +151,10 @@ interface AdminPortalProps {
   newQCorrect: number;
   setNewQCorrect: (val: number) => void;
   handleAddSingleQuestion: (e: React.FormEvent) => void;
+  handleUpdateQuestion: (
+    id: string,
+    payload: { topic: string; question: string; options: string[]; correctIndex: number }
+  ) => Promise<boolean>;
   handleDeleteQuestion: (id: string) => void;
   // Power admin management
   newSubName: string;
@@ -303,6 +308,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     newQCorrect,
     setNewQCorrect,
     handleAddSingleQuestion,
+    handleUpdateQuestion,
     handleDeleteQuestion,
     newSubName,
     setNewSubName,
@@ -351,6 +357,43 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     handleToggleStudentStatus,
     handleDeleteStudentAccount
   } = props;
+
+  const [editingQuestion, setEditingQuestion] = React.useState<Question | null>(null);
+
+  const handleStartEditQuestion = (q: Question) => {
+    setEditingQuestion(q);
+    setQEntryMode('single');
+    setTargetTopic(q.topic || '');
+    setCustomTopicInput('');
+    setNewQText(q.question);
+    setNewQOptions([...q.options]);
+    setNewQCorrect(q.correctIndex);
+  };
+
+  const handleCancelEditQuestion = () => {
+    setEditingQuestion(null);
+    setNewQText('');
+    setNewQOptions(['', '', '', '']);
+    setNewQCorrect(0);
+  };
+
+  const handleManualFormSubmit = async (e: React.FormEvent) => {
+    if (!editingQuestion) {
+      handleAddSingleQuestion(e);
+      return;
+    }
+    e.preventDefault();
+    const chosenTopic = targetTopic === '__NEW__' ? customTopicInput.trim() : targetTopic;
+    const ok = await handleUpdateQuestion(editingQuestion.id, {
+      topic: chosenTopic,
+      question: newQText,
+      options: newQOptions,
+      correctIndex: newQCorrect
+    });
+    if (ok) {
+      handleCancelEditQuestion();
+    }
+  };
 
   if (mode === 'adminLogin') {
     return (
@@ -1633,62 +1676,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   onImportQuestions={(items) => handleImportParsedQuestions(items, 'PDF MCQs')}
                 />
               ) : (
-                <form onSubmit={handleAddSingleQuestion} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Question Statement
-                    </label>
-                    <textarea
-                      rows={2}
-                      required
-                      placeholder="Type your MCQ question here..."
-                      value={newQText}
-                      onChange={(e) => setNewQText(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Options (Select Correct Answer)
-                    </label>
-                    {newQOptions.map((optVal, idx) => (
-                      <div key={idx} className="flex items-center gap-2">
-                        <input
-                          type="radio"
-                          name="correctOptionRadio"
-                          checked={newQCorrect === idx}
-                          onChange={() => setNewQCorrect(idx)}
-                          className="w-4 h-4 text-indigo-600 focus:ring-indigo-500"
-                        />
-                        <input
-                          type="text"
-                          required
-                          placeholder={`Option ${['A', 'B', 'C', 'D'][idx]}`}
-                          value={optVal}
-                          onChange={(e) => {
-                            const copy = [...newQOptions];
-                            copy[idx] = e.target.value;
-                            setNewQOptions(copy);
-                          }}
-                          className={`flex-1 px-3 py-2 text-sm rounded-lg border outline-none ${
-                            newQCorrect === idx
-                              ? 'border-emerald-500 bg-emerald-50/40'
-                              : 'border-slate-300'
-                          }`}
-                        />
-                      </div>
-                    ))}
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Save Question</span>
-                  </button>
-                </form>
+                <ManualMcqForm
+                  questionText={newQText}
+                  setQuestionText={setNewQText}
+                  options={newQOptions}
+                  setOptions={setNewQOptions}
+                  correctIndex={newQCorrect}
+                  setCorrectIndex={setNewQCorrect}
+                  editingQuestion={editingQuestion}
+                  onCancelEdit={handleCancelEditQuestion}
+                  onSubmit={handleManualFormSubmit}
+                  radioGroupName="correctOptionRadio"
+                  accent="indigo"
+                  submitLabel="Save Question"
+                />
               )}
             </div>
 
@@ -1766,14 +1767,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                                 })}
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteQuestion(q.id)}
-                              title="Delete Question"
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors shrink-0"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditQuestion(q)}
+                                title="Edit Question / Equation"
+                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteQuestion(q.id)}
+                                title="Delete Question"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>
