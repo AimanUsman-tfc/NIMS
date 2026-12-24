@@ -1,3 +1,5 @@
+import { fixVisualReversedUrduText, looksLikeVisualReversedUrdu } from './urduVisualFix';
+
 export interface ParsedMcq {
   question: string;
   options: string[];
@@ -42,8 +44,12 @@ export function parseAiMcqText(rawText: string): ParsedMcq[] {
       .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
       .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
 
+  const repairedRaw = looksLikeVisualReversedUrdu(rawText)
+    ? fixVisualReversedUrduText(rawText)
+    : rawText;
+
   const cleanedRaw = toAsciiDigits(
-    rawText
+    repairedRaw
       .replace(/\r\n/g, '\n')
       .replace(/\r/g, '\n')
       .replace(/[\u00A0\u2007\u202F\u200B\uFEFF]/g, ' ')

@@ -20,6 +20,10 @@ import {
   type ParsedPdfQuestion
 } from '../utils/pdfMcqParser';
 import { MathText } from './MathText';
+import {
+  fixVisualReversedUrduText,
+  looksLikeVisualReversedUrdu
+} from '../utils/urduVisualFix';
 
 interface AiPasteMcqPanelProps {
   value: string;
@@ -137,9 +141,12 @@ export const AiPasteMcqPanel: React.FC<AiPasteMcqPanelProps> = ({
   const [showUnmatchedOnly, setShowUnmatchedOnly] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [pasteFeedback, setPasteFeedback] = useState('');
+  const [urduAutoFixed, setUrduAutoFixed] = useState(false);
+  const hasUrduChars = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(value);
 
   // Re-parse automatically whenever pasted text changes
   useEffect(() => {
+    setUrduAutoFixed(looksLikeVisualReversedUrdu(value));
     const res = smartParsePastedText(value);
     setQuestions(res.questions);
     setAnswerKeyFound(res.answerKeyFound);
@@ -287,6 +294,20 @@ export const AiPasteMcqPanel: React.FC<AiPasteMcqPanelProps> = ({
             <span>Smart Paste MCQs</span>
           </label>
           <div className="flex items-center gap-1.5">
+            {hasUrduChars && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fixed = fixVisualReversedUrduText(value, { force: true });
+                  onChange(fixed);
+                  setPasteFeedback('Reversed Urdu words converted to readable order. Please review wording before importing.');
+                }}
+                className="px-2 py-1 text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-md transition-colors"
+                title="Fix reversed/backwards Urdu letters pasted from PDF"
+              >
+                Fix Urdu
+              </button>
+            )}
             <button
               type="button"
               onClick={handleClipboardPaste}
@@ -404,6 +425,11 @@ export const AiPasteMcqPanel: React.FC<AiPasteMcqPanelProps> = ({
               <p className="text-[11px] font-medium text-amber-900 bg-amber-100/70 border border-amber-300 rounded px-2 py-1 mt-1">
                 Skipped / needs check: Q{skippedNumbers.slice(0, 12).join(', Q')}
                 {skippedNumbers.length > 12 ? ` (+${skippedNumbers.length - 12} more)` : ''} (only 4-option MCQs imported)
+              </p>
+            )}
+            {urduAutoFixed && (
+              <p className="text-[11px] font-medium text-emerald-900 bg-emerald-100/70 border border-emerald-300 rounded px-2 py-1 mt-1">
+                Reversed Urdu text detected and auto-corrected to readable order. Please quickly review wording below before importing.
               </p>
             )}
           </div>

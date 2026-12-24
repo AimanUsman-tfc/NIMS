@@ -565,8 +565,8 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
               </p>
             )}
             {visualUrduWarning && (
-              <p className="text-[11px] font-medium text-amber-900 bg-amber-100/70 border border-amber-300 rounded px-2 py-1 mt-1">
-                This Urdu PDF stores text in visual/reversed font order (and may use drawn symbols for punctuation). For exact Nastaleeq text, use &ldquo;Re-Scan as Image (OCR)&rdquo; below (requires Cloud OCR API key) or review wording before importing.
+              <p className="text-[11px] font-medium text-emerald-900 bg-emerald-100/70 border border-emerald-300 rounded px-2 py-1 mt-1">
+                Reversed Urdu text from this PDF was auto-corrected to readable order. Please quickly review wording (and use &ldquo;Re-Scan as Image (OCR)&rdquo; below with a Cloud OCR key if any drawn symbols are missing).
               </p>
             )}
           </div>

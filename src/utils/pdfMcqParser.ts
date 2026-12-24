@@ -1,6 +1,12 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { ParsedMcq } from './examHelpers';
+import {
+  fixVisualReversedUrduText,
+  looksLikeVisualReversedUrdu
+} from './urduVisualFix';
+
+export { fixVisualReversedUrduText, looksLikeVisualReversedUrdu };
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -47,24 +53,6 @@ function toAsciiDigits(s: string): string {
   return s
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
-}
-
-/**
- * Checks whether extracted Urdu/Arabic text appears to be stored in visual
- * (character-reversed) order by PDF generators such as Crystal Reports/RDLC.
- */
-function looksLikeVisualReversedUrdu(text: string): boolean {
-  const reversedMarkers = [
-    'ےن', 'ےک', 'ںیم', 'ےہ', 'اکی', 'اپس', 'اورپ', 'ےھچیپ',
-    'درتس', 'ہنکمم', 'العتم', 'ہتکس', 'واونی', 'وقنیس', 'دناہیئ',
-    'امں', 'اےنپ', 'ولھکےن', 'رخدیے', 'اگلںیئ', 'وجاابت', 'وکن', 'اکمن',
-    'وہیت', 'اامعتسل', 'اچر', 'دارئہ', 'یئگ', 'ےچب'
-  ];
-  let hits = 0;
-  for (const w of reversedMarkers) {
-    if (text.includes(w)) hits++;
-  }
-  return hits >= 3;
 }
 
 /**
@@ -134,12 +122,40 @@ function mergeSplitOptionMarkers(items: PositionedItem[]): PositionedItem[] {
  */
 function joinRtlRowItems(row: PositionedItem[]): string {
   const sorted = [...row].sort((a, b) => b.x - a.x);
-  return sorted
-    .map((it) => it.str.normalize('NFKC').trim())
-    .filter(Boolean)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  let out = '';
+  let prevLeftX: number | null = null;
+  let prevText = '';
+  const urduLetterRe = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+  const trailingSingleFragRe = /^[ىيکكےۃةھ]$/;
+
+  for (const it of sorted) {
+    let chunk = it.str.normalize('NFKC').trim();
+    if (!chunk) continue;
+
+    // In visually-ordered RTL rows, "(" and ")" are mirrored from logical reading order.
+    if (chunk === '(') chunk = ')';
+    else if (chunk === ')') chunk = '(';
+
+    if (!out) {
+      out = chunk;
+    } else {
+      const gap = prevLeftX !== null ? prevLeftX - it.endX : 99;
+      const prevChar = prevText.slice(-1);
+      // Crystal Reports/RDLC places separate Nastaleeq words with 0pt gap,
+      // so ONLY glue isolated 1-letter glyph halves ("اگڑ"+"ى", "ڑھک"+"ى", "اپر"+"ك").
+      const shouldGlue =
+        trailingSingleFragRe.test(chunk) &&
+        urduLetterRe.test(prevChar) &&
+        prevText.length >= 2 &&
+        gap <= 0.4;
+      out += shouldGlue ? chunk : ` ${chunk}`;
+    }
+
+    prevLeftX = it.x;
+    prevText = chunk;
+  }
+
+  return out.replace(/\s+/g, ' ').trim();
 }
 
 function joinRtlColumnItems(items: PositionedItem[]): string {
@@ -947,8 +963,14 @@ export async function extractTextFromPdf(file: File): Promise<{
     }
   }
 
-  const combinedText = pageTexts.filter(Boolean).join('\n\n');
-  const hasVisualReversedUrdu = hasRtlScript && looksLikeVisualReversedUrdu(combinedText);
+  const rawCombinedText = pageTexts.filter(Boolean).join('\n\n');
+  const hasVisualReversedUrdu = hasRtlScript && looksLikeVisualReversedUrdu(rawCombinedText);
+  const fixedPageTexts = hasVisualReversedUrdu
+    ? pageTexts.map((pt) => fixVisualReversedUrduText(pt, { force: true }))
+    : pageTexts;
+  const combinedText = hasVisualReversedUrdu
+    ? fixedPageTexts.filter(Boolean).join('\n\n')
+    : rawCombinedText;
   const detectedLanguage: OcrLanguage = hasRtlScript
     ? /[ٹڈڑںےگچپژ]/.test(combinedText)
       ? 'urd'
@@ -958,7 +980,7 @@ export async function extractTextFromPdf(file: File): Promise<{
   return {
     text: combinedText,
     pageCount: pdf.numPages,
-    pageTexts,
+    pageTexts: fixedPageTexts,
     scannedPageNumbers,
     hasRtlScript,
     hasVisualReversedUrdu,
@@ -1327,7 +1349,10 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
     };
   }
 
-  const normalized = normalizePdfText(rawText);
+  const repairedRaw = looksLikeVisualReversedUrdu(rawText)
+    ? fixVisualReversedUrduText(rawText)
+    : rawText;
+  const normalized = normalizePdfText(repairedRaw);
   const allLines = normalized
     .split('\n')
     .map((l) => l.trim())
