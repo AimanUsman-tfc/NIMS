@@ -2894,6 +2894,63 @@ export default function App() {
     showToast('Question removed from Question Bank.', 'info');
   };
 
+  const handleDeleteTopic = async (topicName: string): Promise<boolean> => {
+    const cleanTopic = topicName.trim();
+    if (!cleanTopic) return false;
+
+    const toDelete = questions.filter((q) => {
+      if ((q.topic || '').trim() !== cleanTopic) return false;
+      if (loggedInAdmin && loggedInAdmin.role !== 'power') {
+        return doesAdminOwnItem(q, loggedInAdmin);
+      }
+      return true;
+    });
+
+    if (toDelete.length === 0) {
+      showToast('No questions found to delete in this topic.', 'info');
+      return false;
+    }
+
+    const deleteIds = new Set(toDelete.map((q) => q.id));
+
+    if (user && isFirebaseAdmin) {
+      try {
+        const CHUNK_SIZE = 450;
+        for (let i = 0; i < toDelete.length; i += CHUNK_SIZE) {
+          const chunk = toDelete.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          for (const q of chunk) {
+            batch.delete(doc(db, 'questions', q.id));
+          }
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, 'questions');
+        return false;
+      }
+    } else {
+      setQuestions((prev) => prev.filter((q) => !deleteIds.has(q.id)));
+    }
+
+    if (targetTopic.trim() === cleanTopic) {
+      const remainingTopics = Array.from(
+        new Set(
+          questions
+            .filter((q) => !deleteIds.has(q.id) && (!loggedInAdmin || loggedInAdmin.role === 'power' || doesAdminOwnItem(q, loggedInAdmin)))
+            .map((q) => (q.topic || '').trim())
+            .filter(Boolean)
+        )
+      );
+      setTargetTopic(remainingTopics[0] || '__NEW__');
+    }
+
+    showToast(
+      `Deleted topic "${cleanTopic}" (${toDelete.length} MCQ${toDelete.length === 1 ? '' : 's'}).`,
+      'info'
+    );
+    return true;
+  };
+
   const handleCreateTestRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = newRoomId.trim().toUpperCase();
@@ -3784,6 +3841,7 @@ export default function App() {
             handleAddSingleQuestion={handleAddSingleQuestion}
             handleUpdateQuestion={handleUpdateQuestion}
             handleDeleteQuestion={handleDeleteQuestion}
+            handleDeleteTopic={handleDeleteTopic}
           />
         ) : (
           <AdminPortal
@@ -3901,6 +3959,7 @@ export default function App() {
             handleAddSingleQuestion={handleAddSingleQuestion}
             handleUpdateQuestion={handleUpdateQuestion}
             handleDeleteQuestion={handleDeleteQuestion}
+            handleDeleteTopic={handleDeleteTopic}
             newSubName={newSubName}
             setNewSubName={setNewSubName}
             newSubEmail={newSubEmail}
