@@ -3,6 +3,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { ParsedMcq } from './examHelpers';
 import {
   fixVisualReversedUrduText,
+  isKnownReversedUrduWord,
   looksLikeVisualReversedUrdu
 } from './urduVisualFix';
 
@@ -118,51 +119,126 @@ function mergeSplitOptionMarkers(items: PositionedItem[]): PositionedItem[] {
 }
 
 /**
- * Joins an RTL row (Urdu/Arabic) from right to left while keeping LTR ASCII/numbers intact.
+ * Joins an RTL row (Urdu/Arabic) from right to left while:
+ *  - keeping multi-word LTR ASCII/number runs in natural LTR order
+ *  - gluing 0pt-gap split Urdu ligature fragments via dictionary lookahead
+ *  - dropping standalone orphan combining marks
+ *  - mirroring "(" ↔ ")" ONLY when the page uses visually-reversed RTL ordering
  */
-function joinRtlRowItems(row: PositionedItem[]): string {
+function joinRtlRowItems(
+  row: PositionedItem[],
+  options?: { mirrorParens?: boolean }
+): string {
+  const mirrorParens = Boolean(options?.mirrorParens);
   const sorted = [...row].sort((a, b) => b.x - a.x);
-  let out = '';
-  let prevLeftX: number | null = null;
-  let prevText = '';
   const urduLetterRe = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+  const orphanCombiningRe = /^[\u064B-\u065F\u0670]+$/;
   const trailingSingleFragRe = /^[ىيکكےۃةھ]$/;
+  const isPureLtrToken = (s: string) =>
+    /^[A-Za-z0-9]+(?:[+\-*/=.,:%^_][A-Za-z0-9]*)*$/.test(s) && !urduLetterRe.test(s);
 
+  // 1. Clean tokens and drop orphan zero-width/combining-only marks
+  const cleaned: { text: string; x: number; endX: number }[] = [];
   for (const it of sorted) {
     let chunk = it.str.normalize('NFKC').trim();
-    if (!chunk) continue;
+    if (!chunk || orphanCombiningRe.test(chunk)) continue;
+    if (mirrorParens) {
+      if (chunk === '(') chunk = ')';
+      else if (chunk === ')') chunk = '(';
+    }
+    cleaned.push({ text: chunk, x: it.x, endX: it.endX });
+  }
 
-    // In visually-ordered RTL rows, "(" and ")" are mirrored from logical reading order.
-    if (chunk === '(') chunk = ')';
-    else if (chunk === ')') chunk = '(';
+  // 2. Group contiguous multi-token LTR runs (e.g. "RAM 16 GB") so they stay LTR inside RTL
+  const ordered: { text: string; x: number; endX: number }[] = [];
+  let idx = 0;
+  while (idx < cleaned.length) {
+    if (isPureLtrToken(cleaned[idx].text)) {
+      let end = idx + 1;
+      while (end < cleaned.length && isPureLtrToken(cleaned[end].text)) {
+        end++;
+      }
+      if (end - idx > 1) {
+        const ltrSlice = cleaned.slice(idx, end).reverse();
+        ordered.push({
+          text: ltrSlice.map((t) => t.text).join(' '),
+          x: ltrSlice[0].x,
+          endX: ltrSlice[ltrSlice.length - 1].endX
+        });
+        idx = end;
+        continue;
+      }
+    }
+    ordered.push(cleaned[idx]);
+    idx++;
+  }
 
-    if (!out) {
-      out = chunk;
-    } else {
-      const gap = prevLeftX !== null ? prevLeftX - it.endX : 99;
-      const prevChar = prevText.slice(-1);
-      // Crystal Reports/RDLC places separate Nastaleeq words with 0pt gap,
-      // so ONLY glue isolated 1-letter glyph halves ("اگڑ"+"ى", "ڑھک"+"ى", "اپر"+"ك").
-      const shouldGlue =
-        trailingSingleFragRe.test(chunk) &&
-        urduLetterRe.test(prevChar) &&
-        prevText.length >= 2 &&
-        gap <= 0.4;
-      out += shouldGlue ? chunk : ` ${chunk}`;
+  // 3. Join tokens right-to-left with dictionary-guided 0pt-gap fragment gluing
+  let out = '';
+  let i = 0;
+  while (i < ordered.length) {
+    let word = ordered[i].text;
+    let curLeftX = ordered[i].x;
+    let j = i + 1;
+
+    if (urduLetterRe.test(word)) {
+      // Look ahead up to 3 adjacent items when gap <= 0.6pt to fuse split Urdu words
+      // (e.g. "رط"+"ف" -> "رطف", "و"+"ہفق" -> "وہفق", "ز"+"ای"+"د"+"ہ" -> "زایدہ")
+      let bestEnd = i;
+      let bestWord = word;
+      let acc = word;
+      let prevLeft = curLeftX;
+      for (let k = i + 1; k < Math.min(ordered.length, i + 4); k++) {
+        const nextTok = ordered[k];
+        const gap = prevLeft - nextTok.endX;
+        if (gap > 0.6 || !urduLetterRe.test(nextTok.text)) break;
+        // Never merge two complete known Urdu words (e.g. "اس" + "یک" -> "اسیک" != "اس کی")
+        if (
+          k === i + 1 &&
+          word.length >= 2 &&
+          nextTok.text.length >= 2 &&
+          isKnownReversedUrduWord(word) &&
+          isKnownReversedUrduWord(nextTok.text)
+        ) {
+          break;
+        }
+        acc += nextTok.text;
+        prevLeft = nextTok.x;
+        if (isKnownReversedUrduWord(acc)) {
+          bestEnd = k;
+          bestWord = acc;
+        }
+      }
+      if (bestEnd > i) {
+        word = bestWord;
+        curLeftX = ordered[bestEnd].x;
+        j = bestEnd + 1;
+      } else if (
+        j < ordered.length &&
+        trailingSingleFragRe.test(ordered[j].text) &&
+        word.length >= 2 &&
+        curLeftX - ordered[j].endX <= 0.45
+      ) {
+        word += ordered[j].text;
+        j++;
+      }
     }
 
-    prevLeftX = it.x;
-    prevText = chunk;
+    out = out ? `${out} ${word}` : word;
+    i = j;
   }
 
   return out.replace(/\s+/g, ' ').trim();
 }
 
-function joinRtlColumnItems(items: PositionedItem[]): string {
+function joinRtlColumnItems(
+  items: PositionedItem[],
+  options?: { mirrorParens?: boolean }
+): string {
   if (items.length === 0) return '';
   const rows = groupItemsIntoRows(items, 5.5);
   return rows
-    .map((r) => joinRtlRowItems(r))
+    .map((r) => joinRtlRowItems(r, options))
     .filter(Boolean)
     .join(' ')
     .replace(/\s+/g, ' ')
@@ -171,12 +247,13 @@ function joinRtlColumnItems(items: PositionedItem[]): string {
 
 /**
  * Extracts Urdu/Arabic RTL MCQ pages where question numbers sit on the RIGHT margin
- * (e.g. ".1", "1.", "۱.") and options (A)-(D) run RIGHT-TO-LEFT on the left side
+ * (e.g. ".1", "1.", "۱.") and options (A)-(D) or (الف)-(د) run RIGHT-TO-LEFT on the left side
  * (either 4-column horizontal, 2x2 grid, or stacked vertical).
  */
 function extractRtlPageMcqsLayoutAware(
   rawItems: PositionedItem[],
-  pageWidth: number
+  pageWidth: number,
+  options?: { mirrorParens?: boolean }
 ): string | null {
   const merged = mergeSplitOptionMarkers(rawItems);
   const rawRows = groupItemsIntoRows(merged, 3.5);
@@ -236,12 +313,15 @@ function extractRtlPageMcqsLayoutAware(
     const sliceItems = keptItems.filter((it) => it.y <= topY && it.y > bottomY);
     if (sliceItems.length === 0) continue;
 
-    // Find option markers inside the slice
+    // Find option markers inside the slice: (A)-(D), A), A., (الف)-(د), الف), أ)
     const cands: Record<'A' | 'B' | 'C' | 'D', OptionMarker[]> = { A: [], B: [], C: [], D: [] };
     for (const it of sliceItems) {
-      const m = it.str.trim().match(/^\(\s*([A-Da-d]|الف|ا|أ|ب|ج|د)\s*\)$/);
+      const m = it.str
+        .trim()
+        .match(/^(?:\(\s*([A-Da-d]|الف|ا|أ|ب|ج|د)\s*\)|([A-Da-d]|الف|ا|أ|ب|ج|د)\s*[\)\.\:])$/);
       if (!m) continue;
-      const rawL = /[A-Za-z]/.test(m[1]) ? m[1].toUpperCase() : m[1];
+      const cap = m[1] || m[2];
+      const rawL = /[A-Za-z]/.test(cap) ? cap.toUpperCase() : cap;
       const lbl = labelMapRtl[rawL];
       if (!lbl) continue;
       cands[lbl].push({ label: lbl, x: it.x, y: it.y, endX: it.endX, item: it, rawPrefixLen: it.str.length });
@@ -320,8 +400,8 @@ function extractRtlPageMcqsLayoutAware(
       }
     }
 
-    const stemText = joinRtlColumnItems(stemItems);
-    const optTexts = optBuckets.map((b) => joinRtlColumnItems(b));
+    const stemText = joinRtlColumnItems(stemItems, options);
+    const optTexts = optBuckets.map((b) => joinRtlColumnItems(b, options));
     if (stemText.length >= 1 && optTexts.every((t) => t.length > 0)) {
       formattedBlocks.push(
         [
@@ -867,7 +947,10 @@ function extractColumnItemsToText(items: PositionedItem[], columnWidth: number):
   const mergedItems = mergeSplitOptionMarkers(items);
   const allText = mergedItems.map((it) => it.str).join(' ');
   if (ARABIC_URDU_REGEX.test(allText)) {
-    const rtlStructured = extractRtlPageMcqsLayoutAware(mergedItems, columnWidth);
+    const mirrorParens = looksLikeVisualReversedUrdu(allText);
+    const rtlStructured = extractRtlPageMcqsLayoutAware(mergedItems, columnWidth, {
+      mirrorParens
+    });
     if (rtlStructured) return rtlStructured;
   }
 

@@ -595,7 +595,22 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'وت': 'تو',
   'ان': 'نا',
   'اس': 'اس',
-  'تم': 'تم',
+  'تم': 'مت',
+  'رطح': 'طرح',
+  'ابلکل': 'بالکل',
+  'اعزجی': 'عاجزی',
+  'داتسوزیی': 'دستاویزی',
+  'دعسی': 'سعدی',
+  'درج': 'درج',
+  'ریتی': 'تیری',
+  'دجایئ': 'جدائی',
+  'انگہ': 'گناہ',
+  'وصرت': 'صورت',
+  'دب': 'بد',
+  'اکنل': 'نکال',
+  'دل': 'دل',
+  'ایتری': 'تیاری',
+  'رطف': 'طرف',
   'اہ': 'ہا',
   'دو': 'دو',
   'ول': 'لو',
@@ -605,19 +620,11 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'اھت': 'تھا',
   'انل': 'نال',
   'اان': 'آنا',
-  'آان': 'آنا',
   'رپ': 'پر',
-  'ےک': 'کے',
-  'ےن': 'نے',
-  'ےس': 'سے',
-  'ےہ': 'ہے',
-  'ںیہ': 'ہیں',
-  'ای': 'یا',
   'ار': 'را',
   'اں': 'اں',
   'آں': 'آں',
   'اںی': 'ایں',
-  'ںیئ': 'ئیں',
   'ئ': 'ئ',
   'ؤ': 'ؤ',
   'ء': 'ء',
@@ -634,7 +641,6 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'اپل': 'پال',
   'اتل': 'تال',
   'است': 'سات',
-  'ابت': 'بات',
   'اتج': 'تاج',
   'اجد': 'جاد',
   'ارپ': 'پار',
@@ -650,7 +656,6 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'رساتاپ': 'سرتاپا',
   'رپ!': 'پر!',
   'ہب': 'بہ',
-  'ہک': 'کہ',
   'ںیہن۔': 'نہیں۔',
   'ہمجن': 'نجمہ',
   'اےن': 'نے',
@@ -684,17 +689,14 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'ریغ': 'غیر',
   'رگم': 'مگر',
   'رگیم': 'گرمی',
-  'رگم': 'مگر',
   'رھب': 'بھر',
   'رھبا': 'بھرا',
   'رھبی': 'بھری',
   'رھبے': 'بھرے',
-  'رکات': 'کرتا',
   'رسدی': 'سردی',
   'رسد': 'سرد',
   'رس': 'سر',
   'رمض': 'مرض',
-  'رمع': 'عمر',
   'رمد': 'مرد',
   'ریش': 'شیر',
   'ریھک': 'کھیری',
@@ -727,7 +729,6 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'رگ': 'گر',
   'رق': 'قر',
   'رط': 'طرف',
-  'ول': 'لو',
   'ون': 'نو',
   'وه': 'ہو',
   'وہ': 'وہ',
@@ -735,9 +736,7 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'وف': 'فو',
   'وق': 'قو',
   'وچ': 'چو',
-  'وب': 'بو',
   'وپ': 'پو',
-  'وت': 'تو',
   'وھ': 'ہو',
   'وج': 'جو',
   'وگ': 'گو',
@@ -767,10 +766,8 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'اہجز': 'جہاز',
   'اہن': 'ہنا',
   'اہکین': 'کہانی',
-  'اہکں': 'کہاں',
   'اہکو': 'کہو',
   'اہم': 'ہم',
-  'اہیں': 'یہاں',
   'ابتر': 'تبار',
   'ابول': 'بالو',
   'ابہ': 'باہ',
@@ -782,7 +779,7 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'اصل': 'اصل',
   'اکہ': 'کاہ',
   'اگہ': 'گاہ',
-  'الہ': 'ہلا',
+  'الہ': 'اللہ',
   'امہ': 'ماہ',
   'انہ': 'ناہ',
   'اواہ': 'آواہ',
@@ -806,7 +803,6 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'ااسحس': 'احساس',
   'ااسحن': 'احسان',
   'االخقی': 'اخلاقی',
-  'االخق': 'اخلاق',
   'اداب': 'آداب',
   'ادنھیا': 'اندھیر',
   'افلئ': 'فائل',
@@ -815,20 +811,16 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'اکمایب': 'کامیاب',
   'اکماییب': 'کامیابی',
   'اکمراں': 'کامراں',
-  'اکم': 'کام',
   'اکانئت': 'کائنات',
   'اکروابر': 'کاروبار',
   'اکرکدگی': 'کارکردگی',
-  'اکر': 'کار',
   'اکذغ': 'کاغذ',
   'اگزغ': 'کاغذ',
   'الیم': 'عالمی',
-  'الکم': 'کلام',
   'الکس': 'کلاس',
   'الگ': 'الگ',
   'السی': 'سالی',
   'الماری': 'الماری',
-  'الہ': 'اللہ',
   'الہک': 'ہلاک',
   'الہی': 'الٰہی',
   'اےک': 'ایک',
@@ -851,7 +843,7 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'اینا': 'نیا',
   'ےئ': 'ئے',
   'یت': 'تی',
-  'یتک': 'تک',
+  'یتک': 'کتی',
   'ینب': 'بنی',
   'ینک': 'نیک',
   'یلمع': 'علمی',
@@ -883,8 +875,6 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'یئپ': 'پئی',
   'یتشک': 'کشتی',
   'ییھگ': 'گھی',
-  'یتپ': 'پتی',
-  'یتک': 'کتی',
   'یلب': 'بلی',
   'یہس': 'سہی',
   'یحیحص': 'صحیح',
@@ -896,7 +886,6 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'یگل': 'لگی',
   'یلگ': 'گلی',
   'یتنحم': 'محنتی',
-  'ینعم': 'معنی',
   'یہتک': 'کہتی',
   'یہن': 'نہیں',
   'یپٹ': 'پٹی',
@@ -905,7 +894,6 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'یمن': 'نمی',
   'یچن': 'نچے',
   'یڑک': 'کڑی',
-  'یھب': 'بھی',
   'یہ': 'یہ',
   'اسن': 'سان',
   'انن': 'نان',
@@ -915,13 +903,9 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'اچ': 'چا',
   'ال': 'لا',
   'ام': 'ما',
-  'اہ': 'ہا',
-  'ای': 'یا',
   'اب': 'با',
-  'اپ': 'پا',
   'اف': 'فا',
   'اق': 'قا',
-  'اس': 'سا',
   'اش': 'شا',
   'اص': 'صا',
   'اض': 'ضا',
@@ -931,9 +915,6 @@ const AMBIGUOUS_REVERSED_URDU_WORDS: Record<string, string> = {
   'اغ': 'غا',
   'اخ': 'خا',
   'اح': 'حا',
-  'اہ': 'ہا',
-  'ان': 'نا',
-  'اک': 'کا'
 };
 
 /**
@@ -945,6 +926,25 @@ export function normalizeUrduGlyphs(text: string): string {
     .replace(/\u0643/g, 'ک') // Arabic Kaf -> Urdu Keheh
     .replace(/[\u0649\u064A]/g, 'ی') // Arabic Alef Maksura / Yeh -> Farsi Yeh
     .replace(/\u06D5/g, 'ہ'); // Ae -> Heh goal
+}
+
+/**
+ * Checks whether a string contains Urdu or Arabic RTL script characters.
+ */
+export function isRtlText(text: string): boolean {
+  return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(
+    String(text ?? '')
+  );
+}
+
+/**
+ * Returns true if the normalized word is a known visual-reversed Urdu entry
+ * in our dictionary (used for zero-false-positive 0pt-gap PDF fragment gluing).
+ */
+export function isKnownReversedUrduWord(word: string): boolean {
+  const norm = normalizeUrduGlyphs(word).replace(/[\u064B-\u065F\u0670\u0656]/g, '').trim();
+  if (!norm) return false;
+  return Object.prototype.hasOwnProperty.call(AMBIGUOUS_REVERSED_URDU_WORDS, norm);
 }
 
 const REVERSED_STOP_WORDS = new Set([
@@ -1133,6 +1133,45 @@ function fixUrduToken(token: string): string {
     .join('');
 }
 
+const SIMILE_SA_PREV_WORDS = new Set([
+  'چاند', 'پھول', 'برف', 'دودھ', 'موتی', 'پتھر', 'آگ', 'شیشے', 'شیر', 'ہیرے', 'کا'
+]);
+
+const HO_VERB_PREV_WORDS = new Set([
+  'کرتے', 'چاہتے', 'رہتے', 'سکتے', 'جانتے', 'دیکھتے', 'پڑھتے', 'آتے', 'جاتے',
+  'کھاتے', 'پیتے', 'بولتے', 'سنتے', 'لعنت', 'تف', 'شرم', 'خوش', 'حاضر', 'مجبور',
+  'تیار', 'شروع', 'ختم', 'مکمل', 'کامیاب', 'ناکام'
+]);
+
+function disambiguateUrduBigrams(text: string): string {
+  const tokens = text.split(/(\s+)/);
+  const wordIndices: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] && !/^\s+$/.test(tokens[i])) wordIndices.push(i);
+  }
+  const coreOf = (tok: string) => tok.replace(PUNCT_TRIM_RE, '').trim();
+
+  for (let k = 0; k < wordIndices.length; k++) {
+    const idx = wordIndices[k];
+    const tok = tokens[idx];
+    const core = coreOf(tok);
+    const prevCore = k > 0 ? coreOf(tokens[wordIndices[k - 1]]) : '';
+
+    // Resolve "اس" (this/that) vs "سا" (like) using context
+    if (core === 'اس' && prevCore && SIMILE_SA_PREV_WORDS.has(prevCore)) {
+      tokens[idx] = tok.replace('اس', 'سا');
+    } else if (core === 'اس' && k > 0 && wordIndices.length === 2 && /^(?:[A-D]\)|[1-4]\.)$/i.test(prevCore)) {
+      // Do not flip standalone "اس" blindly inside options list
+    }
+
+    // Resolve "وہ" (he/she/that) vs "ہو" (be/are) after 2nd-person verbs & curses
+    if (core === 'وہ' && prevCore && HO_VERB_PREV_WORDS.has(prevCore)) {
+      tokens[idx] = tok.replace('وہ', 'ہو');
+    }
+  }
+  return tokens.join('');
+}
+
 /**
  * Fixes visual-reversed Urdu across an entire multi-line string while preserving
  * line breaks, spaces, English text, numbers, option markers (A)-(D), and LaTeX $...$.
@@ -1147,10 +1186,13 @@ export function fixVisualReversedUrduText(
   if (!text || !ARABIC_URDU_CHAR_RE.test(text)) return text;
   if (!options?.force && !looksLikeVisualReversedUrdu(text)) return text;
 
+  // Strip stray orphan subscript alef / standalone combining marks (e.g. Crystal Reports "ٖ")
+  const cleaned = text.replace(/(?:^|\s)[\u064B-\u065F\u0670]+(?=\s|$)/g, ' ');
+
   // Split by lines & whitespace tokens while keeping original spacing intact
   // and protecting LaTeX blocks ($...$, $$...$$, \(...\), \[...\]) from modification.
-  const latexProtected = text.split(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$\n]+\$)/);
-  return latexProtected
+  const latexProtected = cleaned.split(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$\n]+\$)/);
+  const converted = latexProtected
     .map((segment, idx) => {
       if (idx % 2 === 1) return segment; // untouched LaTeX
       return segment
@@ -1162,4 +1204,6 @@ export function fixVisualReversedUrduText(
         .join('');
     })
     .join('');
+
+  return disambiguateUrduBigrams(converted);
 }

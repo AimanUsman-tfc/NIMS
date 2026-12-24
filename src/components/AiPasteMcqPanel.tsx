@@ -19,7 +19,7 @@ import {
   parsePdfMcqsWithAnswerKey,
   type ParsedPdfQuestion
 } from '../utils/pdfMcqParser';
-import { MathText } from './MathText';
+import { MathText, isRtlText } from './MathText';
 import {
   fixVisualReversedUrduText,
   looksLikeVisualReversedUrdu
@@ -351,6 +351,7 @@ export const AiPasteMcqPanel: React.FC<AiPasteMcqPanelProps> = ({
 
         <textarea
           rows={7}
+          dir="auto"
           placeholder={`1. What does CPU stand for?\nA) Central Process Unit\nB) Central Processing Unit\nC) Computer Personal Unit\nD) Core Processing Unit\nAnswer: B\n\n(Or paste unnumbered MCQs, inline A–D options, or Answer Key at the end)`}
           value={value}
           onChange={(e) => {
@@ -495,11 +496,18 @@ export const AiPasteMcqPanel: React.FC<AiPasteMcqPanelProps> = ({
 
           {/* Scrollable Interactive Preview */}
           <div className="max-h-64 overflow-y-auto divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white pr-1">
-            {visibleQuestions.map(({ q, originalIndex: qIdx }) => (
+            {visibleQuestions.map(({ q, originalIndex: qIdx }) => {
+              const qIsRtl = isRtlText(q.question);
+              return (
               <div key={`${q.questionNumber}-${qIdx}`} className="p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-xs font-semibold text-slate-900 leading-snug flex-1 min-w-0">
-                    <span className="font-mono text-indigo-700 mr-1">
+                  <p
+                    dir={qIsRtl ? 'rtl' : 'ltr'}
+                    className={`text-xs font-semibold text-slate-900 leading-relaxed flex-1 min-w-0 ${
+                      qIsRtl ? 'text-right' : 'text-left'
+                    }`}
+                  >
+                    <span dir="ltr" className={`font-mono text-indigo-700 inline-block ${qIsRtl ? 'ml-1.5' : 'mr-1'}`}>
                       Q{q.questionNumber}.
                     </span>
                     <MathText text={q.question} />
@@ -517,21 +525,26 @@ export const AiPasteMcqPanel: React.FC<AiPasteMcqPanelProps> = ({
                 <div className="grid grid-cols-1 gap-1">
                   {q.options.map((opt, optIdx) => {
                     const isCorrect = q.correctIndex === optIdx;
+                    const optIsRtl = isRtlText(opt);
                     return (
                       <button
                         key={optIdx}
                         type="button"
                         onClick={() => handleChangeAnswer(qIdx, optIdx)}
-                        className={`text-left px-2 py-1 rounded text-[11px] border transition-colors flex items-start gap-1.5 ${
+                        className={`px-2 py-1 rounded text-[11px] border transition-colors flex items-start gap-1.5 ${
+                          optIsRtl ? 'flex-row-reverse text-right' : 'text-left'
+                        } ${
                           isCorrect
                             ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
                             : 'bg-slate-50 border-transparent text-slate-600 hover:border-slate-300'
                         }`}
                       >
-                        <span className="font-mono font-bold shrink-0">
+                        <span dir="ltr" className="font-mono font-bold shrink-0">
                           {OPTION_LETTERS[optIdx]}:
                         </span>
-                        <MathText text={opt} className="leading-snug flex-1 min-w-0" />
+                        <span dir={optIsRtl ? 'rtl' : 'auto'} className="leading-relaxed flex-1 min-w-0">
+                          <MathText text={opt} />
+                        </span>
                       </button>
                     );
                   })}
@@ -543,7 +556,8 @@ export const AiPasteMcqPanel: React.FC<AiPasteMcqPanelProps> = ({
                   </p>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {!hasTopic && (

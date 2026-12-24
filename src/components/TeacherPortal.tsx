@@ -26,7 +26,7 @@ import { formatTime, ParsedMcq } from '../utils/examHelpers';
 import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
 import { AiPasteMcqPanel } from './AiPasteMcqPanel';
-import { MathText } from './MathText';
+import { MathText, isRtlText } from './MathText';
 import type {
   ExamResult,
   LoggedInAdmin,
@@ -1253,23 +1253,44 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                             key={q.id}
                             className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
                           >
-                            <div className="text-sm min-w-0">
-                              <p className="font-semibold text-slate-900 mb-1.5">
-                                {idx + 1}. <MathText text={q.question} />
+                            <div className="text-sm min-w-0 flex-1">
+                              <p
+                                dir={isRtlText(q.question) ? 'rtl' : 'ltr'}
+                                className={`font-semibold text-slate-900 mb-1.5 leading-relaxed ${
+                                  isRtlText(q.question) ? 'text-right' : 'text-left'
+                                }`}
+                              >
+                                <span
+                                  dir="ltr"
+                                  className={`inline-block font-mono ${isRtlText(q.question) ? 'ml-1.5' : 'mr-1'}`}
+                                >
+                                  {idx + 1}.
+                                </span>
+                                <MathText text={q.question} />
                               </p>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-xs">
-                                {q.options.map((opt, oIdx) => (
-                                  <span
-                                    key={oIdx}
-                                    className={`px-2 py-1 rounded ${
-                                      oIdx === q.correctIndex
-                                        ? 'bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200'
-                                        : 'text-slate-600'
-                                    }`}
-                                  >
-                                    {['A', 'B', 'C', 'D'][oIdx]}: <MathText text={opt} />
-                                  </span>
-                                ))}
+                                {q.options.map((opt, oIdx) => {
+                                  const optIsRtl = isRtlText(opt);
+                                  return (
+                                    <span
+                                      key={oIdx}
+                                      className={`px-2 py-1 rounded flex items-start gap-1.5 ${
+                                        optIsRtl ? 'flex-row-reverse text-right' : 'text-left'
+                                      } ${
+                                        oIdx === q.correctIndex
+                                          ? 'bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200'
+                                          : 'text-slate-600'
+                                      }`}
+                                    >
+                                      <span dir="ltr" className="font-mono font-semibold shrink-0">
+                                        {['A', 'B', 'C', 'D'][oIdx]}:
+                                      </span>
+                                      <span dir={optIsRtl ? 'rtl' : 'auto'} className="min-w-0 flex-1">
+                                        <MathText text={opt} />
+                                      </span>
+                                    </span>
+                                  );
+                                })}
                               </div>
                             </div>
                             <button

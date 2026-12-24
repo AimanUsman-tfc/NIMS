@@ -26,7 +26,7 @@ import {
   type PdfMcqParseResult
 } from '../utils/pdfMcqParser';
 import type { ParsedMcq } from '../utils/examHelpers';
-import { MathText } from './MathText';
+import { MathText, isRtlText } from './MathText';
 
 interface PdfMcqUploaderProps {
   onImportQuestions: (questions: ParsedMcq[]) => Promise<void>;
@@ -662,14 +662,21 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
 
           {/* Scrollable Preview of Parsed MCQs */}
           <div className="max-h-72 overflow-y-auto divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white pr-1">
-            {visibleQuestions.map(({ q, originalIndex: qIdx }) => (
+            {visibleQuestions.map(({ q, originalIndex: qIdx }) => {
+              const qIsRtl = isRtlText(q.question);
+              return (
               <div key={`${q.questionNumber}-${qIdx}`} className="p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-xs font-semibold text-slate-900 leading-snug flex-1 min-w-0">
-                    <span className="font-mono text-indigo-700 mr-1">
+                  <p
+                    dir={qIsRtl ? 'rtl' : 'ltr'}
+                    className={`text-xs font-semibold text-slate-900 leading-relaxed flex-1 min-w-0 ${
+                      qIsRtl ? 'text-right' : 'text-left'
+                    }`}
+                  >
+                    <span dir="ltr" className={`font-mono text-indigo-700 inline-block ${qIsRtl ? 'ml-1.5' : 'mr-1'}`}>
                       Q{q.questionNumber}.
                     </span>
-                    <MathText text={q.question} className="inline" />
+                    <MathText text={q.question} />
                   </p>
                   <button
                     type="button"
@@ -684,21 +691,27 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
                 <div className="grid grid-cols-1 gap-1">
                   {q.options.map((opt, optIdx) => {
                     const isCorrect = q.correctIndex === optIdx;
+                    const optIsRtl = isRtlText(opt);
                     return (
                       <button
                         key={optIdx}
                         type="button"
                         onClick={() => handleChangeCorrectAnswer(qIdx, optIdx)}
-                        className={`text-left px-2 py-1 rounded text-[11px] border transition-colors flex items-start gap-1.5 ${
+                        className={`px-2 py-1 rounded text-[11px] border transition-colors flex items-start gap-1.5 ${
+                          optIsRtl ? 'flex-row-reverse text-right' : 'text-left'
+                        } ${
                           isCorrect
                             ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
                             : 'bg-slate-50 border-transparent text-slate-600 hover:border-slate-300'
                         }`}
                       >
-                        <span className="font-mono font-bold shrink-0">
+                        <span dir="ltr" className="font-mono font-bold shrink-0">
                           {OPTION_LETTERS[optIdx]}:
                         </span>
-                        <span className="leading-snug min-w-0 flex-1">
+                        <span
+                          dir={optIsRtl ? 'rtl' : 'auto'}
+                          className="leading-relaxed min-w-0 flex-1"
+                        >
                           <MathText text={opt} />
                         </span>
                       </button>
@@ -712,7 +725,8 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
                   </p>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <button
@@ -790,6 +804,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
             <div className="space-y-2">
               <textarea
                 rows={7}
+                dir="auto"
                 value={extractedText}
                 onChange={(e) => setExtractedText(e.target.value)}
                 className="w-full p-2.5 text-[11px] font-mono rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"

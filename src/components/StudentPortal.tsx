@@ -22,7 +22,7 @@ import {
   Search
 } from 'lucide-react';
 import { formatTime } from '../utils/examHelpers';
-import { MathText } from './MathText';
+import { MathText, isRtlText } from './MathText';
 import { doesRoomMatchStudentClass } from '../utils/antiCheat';
 import type {
   ExamResult,
@@ -1181,7 +1181,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               <p className="text-xs font-semibold text-indigo-700 mb-2">
                 Question {currentQuestionIdx + 1}
               </p>
-              <h3 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
+              <h3
+                dir={isRtlText(currentQ.question) ? 'rtl' : 'ltr'}
+                className={`text-lg sm:text-xl font-bold text-slate-900 leading-relaxed ${
+                  isRtlText(currentQ.question) ? 'text-right' : 'text-left'
+                }`}
+              >
                 <MathText text={currentQ.question} />
               </h3>
             </div>
@@ -1189,6 +1194,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             <div className="space-y-3">
               {currentQ.shuffledOptions.map((optionText, idx) => {
                 const isSelected = selectedOptionIdx === idx;
+                const optIsRtl = isRtlText(optionText);
 
                 return (
                   <motion.button
@@ -1197,13 +1203,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     whileTap={{ scale: 0.992 }}
                     transition={{ type: 'spring', stiffness: 500, damping: 30 }}
                     onClick={() => setSelectedOptionIdx(idx)}
-                    className={`w-full text-left p-4 rounded-lg border transition-colors flex items-center gap-3.5 ${
+                    className={`w-full p-4 rounded-lg border transition-colors flex items-center gap-3.5 ${
+                      optIsRtl ? 'flex-row-reverse text-right' : 'text-left'
+                    } ${
                       isSelected
                         ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950'
                         : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800'
                     }`}
                   >
                     <span
+                      dir="ltr"
                       className={`w-8 h-8 rounded-md flex items-center justify-center font-mono font-bold text-sm shrink-0 ${
                         isSelected
                           ? 'bg-indigo-600 text-white'
@@ -1212,7 +1221,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     >
                       {optionLetters[idx]}
                     </span>
-                    <MathText text={optionText} className="font-medium text-sm sm:text-base flex-1 min-w-0" />
+                    <span
+                      dir={optIsRtl ? 'rtl' : 'auto'}
+                      className="font-medium text-sm sm:text-base leading-relaxed flex-1 min-w-0"
+                    >
+                      <MathText text={optionText} />
+                    </span>
                   </motion.button>
                 );
               })}

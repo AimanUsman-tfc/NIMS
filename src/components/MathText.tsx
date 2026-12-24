@@ -1,5 +1,8 @@
 import React, { useMemo } from 'react';
 import katex from 'katex';
+import { isRtlText } from '../utils/urduVisualFix';
+
+export { isRtlText };
 
 interface MathTextProps {
   text: string;
@@ -9,14 +12,14 @@ interface MathTextProps {
 const MATH_TOKEN_REGEX = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?!\s)(?:\\.|[^$\\])+(?<!\s)\$)/g;
 
 /**
- * Safely renders mixed Urdu/Arabic (automatic RTL via dir="auto"), English, and
- * LaTeX Math equations ($...$, $$...$$, \(...\), \[...\]) using KaTeX.
+ * Safely renders mixed Urdu/Arabic (strictly bidi-isolated RTL via <bdi dir="rtl">),
+ * English, and LaTeX Math equations ($...$, $$...$$, \(...\), \[...\]) using KaTeX.
  * Plain text segments are always rendered as React text nodes (no raw HTML injection).
  */
 export const MathText: React.FC<MathTextProps> = ({ text, className = '' }) => {
   const safeText = String(text ?? '');
   const hasMath = /\$|\\[\(\[]/.test(safeText);
-  const isRtl = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(safeText);
+  const isRtl = isRtlText(safeText);
 
   const renderedParts = useMemo(() => {
     if (!hasMath) return null;
@@ -81,17 +84,17 @@ export const MathText: React.FC<MathTextProps> = ({ text, className = '' }) => {
 
   if (!hasMath || !renderedParts) {
     return (
-      <span dir={isRtl ? 'rtl' : 'auto'} className={className}>
+      <bdi dir={isRtl ? 'rtl' : 'auto'} className={className}>
         {safeText}
-      </span>
+      </bdi>
     );
   }
 
   return (
-    <span dir={isRtl ? 'rtl' : 'auto'} className={className}>
+    <bdi dir={isRtl ? 'rtl' : 'auto'} className={className}>
       {renderedParts.map((part, idx) =>
         part.type === 'math' ? (
-          <span
+          <bdi
             key={idx}
             dir="ltr"
             className={part.display ? 'block my-1 overflow-x-auto' : 'inline-block align-middle mx-0.5'}
@@ -101,6 +104,6 @@ export const MathText: React.FC<MathTextProps> = ({ text, className = '' }) => {
           <React.Fragment key={idx}>{part.content}</React.Fragment>
         )
       )}
-    </span>
+    </bdi>
   );
 };
