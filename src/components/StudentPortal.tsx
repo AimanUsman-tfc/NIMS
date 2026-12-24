@@ -19,7 +19,9 @@ import {
   Eye,
   EyeOff,
   Maximize2,
-  Search
+  Search,
+  Printer,
+  Grid3X3
 } from 'lucide-react';
 import { formatTime } from '../utils/examHelpers';
 import { MathText, isRtlText } from './MathText';
@@ -78,6 +80,8 @@ interface StudentPortalProps {
   isSubmittingTest: boolean;
   handleQuitAndSubmitTest: () => void;
   handleNextQuestion: () => void;
+  handleJumpToQuestion: (idx: number) => void;
+  userAnswers: number[];
   activeResult: ExamResult | null;
   isCloudSynced: boolean;
   isJoiningRoom: boolean;
@@ -137,6 +141,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   isSubmittingTest,
   handleQuitAndSubmitTest,
   handleNextQuestion,
+  handleJumpToQuestion,
+  userAnswers,
   activeResult,
   isCloudSynced,
   isJoiningRoom,
@@ -1232,7 +1238,52 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               })}
             </div>
 
-            <div className="mt-8 pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            {/* Question Navigator Jump Grid */}
+            <div className="mt-6 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                  <Grid3X3 className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Question Navigator</span>
+                </div>
+                <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" /> Current
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> Answered
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-slate-200 inline-block" /> Pending
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {testQuestions.map((_, qIdx) => {
+                  const isCurrent = qIdx === currentQuestionIdx;
+                  const savedAns = isCurrent ? selectedOptionIdx : userAnswers[qIdx];
+                  const isAnswered = savedAns !== null && savedAns !== undefined && savedAns >= 0;
+                  return (
+                    <button
+                      key={qIdx}
+                      type="button"
+                      disabled={isSubmittingTest}
+                      onClick={() => handleJumpToQuestion(qIdx)}
+                      className={`w-8 h-8 rounded-md text-xs font-mono font-bold transition-colors border cursor-pointer ${
+                        isCurrent
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                          : isAnswered
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {qIdx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-6 pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 disabled={isSubmittingTest}
@@ -1372,61 +1423,99 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </div>
           )}
 
-          {activeResult.answerBreakdown && activeResult.answerBreakdown.length > 0 && (
-            <div className="border-t border-slate-200 pt-4">
-              <button
-                type="button"
-                onClick={() => setShowBreakdown((prev) => !prev)}
-                className="w-full flex items-center justify-between text-sm font-semibold text-slate-800 hover:text-indigo-700 py-1"
-              >
-                <span>Review Answer Breakdown ({activeResult.answerBreakdown.length} Questions)</span>
-                {showBreakdown ? (
-                  <ChevronUp className="w-4 h-4" />
-                ) : (
-                  <ChevronDown className="w-4 h-4" />
-                )}
-              </button>
-
-              {showBreakdown && (
-                <div className="mt-3 space-y-2.5">
-                  {activeResult.answerBreakdown.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className={`p-3.5 rounded-lg border text-sm ${
-                        item.isCorrect
-                          ? 'bg-emerald-50/50 border-emerald-200'
-                          : 'bg-rose-50/50 border-rose-200'
-                      }`}
-                    >
-                      <p className="font-semibold text-slate-900 mb-1">
-                        {idx + 1}. {item.question}
-                      </p>
-                      <p className="text-xs text-slate-700">
-                        Your Answer:{' '}
-                        <strong className={item.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
-                          {item.selectedOption}
-                        </strong>
-                      </p>
-                      {!item.isCorrect && (
-                        <p className="text-xs text-emerald-800 mt-0.5">
-                          Correct Answer: <strong>{item.correctOption}</strong>
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
+          {activeResult.allowAnswerReview === false ? (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-slate-500 shrink-0" />
+              <span>Detailed answer review is turned off by your instructor for this exam.</span>
             </div>
+          ) : (
+            activeResult.answerBreakdown &&
+            activeResult.answerBreakdown.length > 0 && (
+              <div className="border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowBreakdown((prev) => !prev)}
+                  className="w-full flex items-center justify-between text-sm font-semibold text-slate-800 hover:text-indigo-700 py-1 cursor-pointer nims-print-hide"
+                >
+                  <span>Review Answer Breakdown ({activeResult.answerBreakdown.length} Questions)</span>
+                  {showBreakdown ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </button>
+
+                {showBreakdown && (
+                  <div className="mt-3 space-y-2.5">
+                    {activeResult.answerBreakdown.map((item, idx) => {
+                      const qRtl = isRtlText(item.question);
+                      return (
+                        <div
+                          key={idx}
+                          dir={qRtl ? 'rtl' : 'ltr'}
+                          className={`p-3.5 rounded-lg border text-sm nims-print-avoid-break ${
+                            qRtl ? 'text-right' : 'text-left'
+                          } ${
+                            item.isCorrect
+                              ? 'bg-emerald-50/50 border-emerald-200'
+                              : 'bg-rose-50/50 border-rose-200'
+                          }`}
+                        >
+                          <p className="font-semibold text-slate-900 mb-1.5 flex items-baseline gap-2">
+                            <span dir="ltr" className="font-mono text-xs text-slate-500 shrink-0">
+                              {idx + 1}.
+                            </span>
+                            <span className="flex-1 min-w-0">
+                              <MathText text={item.question} />
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-700">
+                            Your Answer:{' '}
+                            <strong className={item.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
+                              <MathText text={item.selectedOption} />
+                            </strong>
+                          </p>
+                          {!item.isCorrect && (
+                            <p className="text-xs text-emerald-800 mt-1">
+                              Correct Answer:{' '}
+                              <strong>
+                                <MathText text={item.correctOption} />
+                              </strong>
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )
           )}
 
-          <button
-            type="button"
-            onClick={resetStudentPortal}
-            className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Return to Student Lobby</span>
-          </button>
+          <div className="flex flex-col sm:flex-row gap-2.5 nims-print-hide">
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.print();
+                } catch {
+                  // Ignore print errors in restricted contexts
+                }
+              }}
+              className="flex-1 py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Print / Save Scorecard</span>
+            </button>
+            <button
+              type="button"
+              onClick={resetStudentPortal}
+              className="flex-1 py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Return to Student Lobby</span>
+            </button>
+          </div>
         </div>
       </div>
     );

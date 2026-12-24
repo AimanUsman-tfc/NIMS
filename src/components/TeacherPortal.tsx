@@ -21,14 +21,21 @@ import {
   UserCheck,
   Users,
   X,
-  XCircle
+  XCircle,
+  Printer,
+  CopyCheck,
+  Check
 } from 'lucide-react';
 import { formatTime, ParsedMcq } from '../utils/examHelpers';
+import { normalizeQuestionKey } from '../utils/pdfMcqParser';
 import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
 import { AiPasteMcqPanel } from './AiPasteMcqPanel';
 import { ManualMcqForm } from './ManualMcqForm';
 import { MathText, isRtlText } from './MathText';
+import { PrintPaperModal } from './PrintPaperModal';
+import { ResultsAnalyticsPanel } from './ResultsAnalyticsPanel';
+import { EditTestRoomModal, type UpdateTestRoomPayload } from './EditTestRoomModal';
 import type {
   ExamResult,
   LoggedInAdmin,
@@ -75,6 +82,8 @@ interface TeacherPortalProps {
   setNewRoomPass: (val: string) => void;
   newRoomTopic: string;
   setNewRoomTopic: (val: string) => void;
+  newRoomTopics: string[];
+  setNewRoomTopics: (val: string[]) => void;
   newRoomQCount: number;
   setNewRoomQCount: (val: number) => void;
   newRoomDuration: number;
@@ -91,7 +100,10 @@ interface TeacherPortalProps {
   setNewRoomTargetClasses: (val: string) => void;
   newRoomHideFromList: boolean;
   setNewRoomHideFromList: (val: boolean) => void;
+  newRoomAllowReview: boolean;
+  setNewRoomAllowReview: (val: boolean) => void;
   handleCreateTestRoom: (e: React.FormEvent) => void;
+  handleUpdateTestRoom: (roomId: string, payload: UpdateTestRoomPayload) => Promise<boolean>;
   handleDeleteTestRoom: (id: string) => void;
   handleShareTestRoom: (room: TestRoom) => void;
   // Question bank
@@ -119,6 +131,8 @@ interface TeacherPortalProps {
   ) => Promise<boolean>;
   handleDeleteQuestion: (id: string) => void;
   handleDeleteTopic: (topicName: string) => Promise<boolean>;
+  handleRenameTopic: (oldTopic: string, newTopic: string) => Promise<boolean>;
+  handleCleanupTopicDuplicates: (topicName: string) => Promise<number>;
 }
 
 export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
@@ -158,6 +172,8 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
     setNewRoomPass,
     newRoomTopic,
     setNewRoomTopic,
+    newRoomTopics,
+    setNewRoomTopics,
     newRoomQCount,
     setNewRoomQCount,
     newRoomDuration,
@@ -174,7 +190,10 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
     setNewRoomTargetClasses,
     newRoomHideFromList,
     setNewRoomHideFromList,
+    newRoomAllowReview,
+    setNewRoomAllowReview,
     handleCreateTestRoom,
+    handleUpdateTestRoom,
     handleDeleteTestRoom,
     handleShareTestRoom,
     qEntryMode,
@@ -197,12 +216,48 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
     handleAddSingleQuestion,
     handleUpdateQuestion,
     handleDeleteQuestion,
-    handleDeleteTopic
+    handleDeleteTopic,
+    handleRenameTopic,
+    handleCleanupTopicDuplicates
   } = props;
 
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [confirmDeleteTopic, setConfirmDeleteTopic] = useState<string | null>(null);
   const [deletingTopic, setDeletingTopic] = useState<string | null>(null);
+  const [questionSearchQuery, setQuestionSearchQuery] = useState('');
+  const [renamingTopic, setRenamingTopic] = useState<string | null>(null);
+  const [renameTopicValue, setRenameTopicValue] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
+  const [confirmCleanDupTopic, setConfirmCleanDupTopic] = useState<string | null>(null);
+  const [cleaningDupTopic, setCleaningDupTopic] = useState<string | null>(null);
+  const [printPaperTopic, setPrintPaperTopic] = useState<string | null>(null);
+  const [editingRoom, setEditingRoom] = useState<TestRoom | null>(null);
+
+  const countTopicDuplicates = (topicQs: Question[]) => {
+    const seen = new Set<string>();
+    let dups = 0;
+    for (const q of topicQs) {
+      const stemKey = normalizeQuestionKey(q.question);
+      const optsKey = (q.options || []).map((o) => normalizeQuestionKey(o)).join('|');
+      const key = `${stemKey}::${optsKey}`;
+      if (stemKey && seen.has(key)) dups += 1;
+      else if (stemKey) seen.add(key);
+    }
+    return dups;
+  };
+
+  const toggleNewRoomTopic = (topic: string) => {
+    if (newRoomTopics.includes(topic)) {
+      if (newRoomTopics.length <= 1) return;
+      const next = newRoomTopics.filter((t) => t !== topic);
+      setNewRoomTopics(next);
+      setNewRoomTopic(next[0] || '');
+    } else {
+      const next = [...newRoomTopics, topic];
+      setNewRoomTopics(next);
+      if (!newRoomTopic) setNewRoomTopic(topic);
+    }
+  };
 
   const handleStartEditQuestion = (q: Question) => {
     setEditingQuestion(q);
@@ -524,31 +579,45 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
 
                 {selectedSubmissionModal.answerBreakdown &&
                 selectedSubmissionModal.answerBreakdown.length > 0 ? (
-                  selectedSubmissionModal.answerBreakdown.map((item, i) => (
-                    <div
-                      key={i}
-                      className={`p-3.5 rounded-lg border text-sm ${
-                        item.isCorrect
-                          ? 'bg-emerald-50/50 border-emerald-200'
-                          : 'bg-rose-50/50 border-rose-200'
-                      }`}
-                    >
-                      <p className="font-semibold text-slate-900 mb-1">
-                        Q{i + 1}. {item.question}
-                      </p>
-                      <p className="text-xs text-slate-700">
-                        Student Answer:{' '}
-                        <strong className={item.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
-                          {item.selectedOption}
-                        </strong>
-                      </p>
-                      {!item.isCorrect && (
-                        <p className="text-xs text-emerald-800 mt-0.5">
-                          Correct Answer: <strong>{item.correctOption}</strong>
+                  selectedSubmissionModal.answerBreakdown.map((item, i) => {
+                    const qRtl = isRtlText(item.question);
+                    return (
+                      <div
+                        key={i}
+                        dir={qRtl ? 'rtl' : 'ltr'}
+                        className={`p-3.5 rounded-lg border text-sm ${
+                          qRtl ? 'text-right' : 'text-left'
+                        } ${
+                          item.isCorrect
+                            ? 'bg-emerald-50/50 border-emerald-200'
+                            : 'bg-rose-50/50 border-rose-200'
+                        }`}
+                      >
+                        <p className="font-semibold text-slate-900 mb-1.5 flex items-baseline gap-2">
+                          <span dir="ltr" className="font-mono text-xs text-slate-500 shrink-0">
+                            Q{i + 1}.
+                          </span>
+                          <span className="flex-1 min-w-0">
+                            <MathText text={item.question} />
+                          </span>
                         </p>
-                      )}
-                    </div>
-                  ))
+                        <p className="text-xs text-slate-700">
+                          Student Answer:{' '}
+                          <strong className={item.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
+                            <MathText text={item.selectedOption} />
+                          </strong>
+                        </p>
+                        {!item.isCorrect && (
+                          <p className="text-xs text-emerald-800 mt-1">
+                            Correct Answer:{' '}
+                            <strong>
+                              <MathText text={item.correctOption} />
+                            </strong>
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })
                 ) : (
                   <p className="text-xs text-slate-500 text-center py-6">
                     Detailed breakdown is stored for newly submitted exams.
@@ -703,7 +772,9 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
           >
             {/* TAB 1: MY RESULTS */}
             {teacherTab === 'results' && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="space-y-5">
+                <ResultsAnalyticsPanel submissions={scopedSubmissions} />
+                <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="flex flex-wrap gap-3 flex-1">
                 <div className="relative flex-1 min-w-[200px] max-w-xs">
@@ -859,6 +930,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
               </table>
             </div>
           </div>
+              </div>
         )}
 
         {/* TAB 2: MY TEST ROOMS */}
@@ -917,17 +989,31 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                       first.
                     </div>
                   ) : (
-                    <select
-                      value={newRoomTopic}
-                      onChange={(e) => setNewRoomTopic(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white outline-none"
-                    >
-                      {scopedTopics.map((t) => (
-                        <option key={t} value={t}>
-                          {t} ({scopedQuestions.filter((q) => q.topic === t).length} MCQs)
-                        </option>
-                      ))}
-                    </select>
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap gap-1.5 p-2.5 border border-slate-200 rounded-lg bg-slate-50 max-h-36 overflow-y-auto">
+                        {scopedTopics.map((t) => {
+                          const active = newRoomTopics.includes(t);
+                          const cnt = scopedQuestions.filter((q) => q.topic === t).length;
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              onClick={() => toggleNewRoomTopic(t)}
+                              className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                  : 'bg-white text-slate-700 border-slate-300 hover:border-indigo-400'
+                              }`}
+                            >
+                              {t} ({cnt})
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Select 1 topic or multiple topics for a Combined Test ({newRoomTopics.length} selected).
+                      </p>
+                    </div>
                   )}
                 </div>
 
@@ -1035,6 +1121,15 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                     />
                     <span>Hide from student list (join by Test ID or share link only)</span>
                   </label>
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newRoomAllowReview}
+                      onChange={(e) => setNewRoomAllowReview(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Allow students to review correct answers after submit</span>
+                  </label>
                 </div>
 
                 <button
@@ -1097,14 +1192,36 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                               Hidden (Link Only)
                             </span>
                           )}
+                          {Array.isArray(room.topics) && room.topics.length > 1 && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-sky-50 text-sky-700">
+                              Combined ({room.topics.length} topics)
+                            </span>
+                          )}
+                          <span
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
+                              room.allowAnswerReview === false
+                                ? 'bg-slate-100 text-slate-600'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {room.allowAnswerReview === false ? 'Review Off' : 'Review On'}
+                          </span>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 self-start sm:self-center">
+                      <div className="flex items-center gap-1.5 self-start sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => setEditingRoom(room)}
+                          className="p-2 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                          title="Edit Test Room"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleShareTestRoom(room)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                           title="Copy Test ID & Password for Students"
                         >
                           <Share2 className="w-3.5 h-3.5" />
@@ -1113,7 +1230,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                         <button
                           type="button"
                           onClick={() => handleDeleteTestRoom(room.id)}
-                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                           title="Delete Room"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1240,31 +1357,170 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
             </div>
 
             <div className="lg:col-span-7 space-y-4">
+              {scopedTopics.length > 0 && (
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={questionSearchQuery}
+                    onChange={(e) => setQuestionSearchQuery(e.target.value)}
+                    placeholder="Search topics, questions, or options..."
+                    className="w-full pl-9 pr-9 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none shadow-xs"
+                  />
+                  {questionSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setQuestionSearchQuery('')}
+                      className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label="Clear search"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+
               {scopedTopics.length === 0 ? (
                 <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-400">
                   Your Question Bank is empty. Create a topic and add or paste MCQs on the left.
                 </div>
               ) : (
                 scopedTopics.map((topicName) => {
-                  const topicQs = scopedQuestions.filter((q) => q.topic === topicName);
+                  const allTopicQs = scopedQuestions.filter((q) => q.topic === topicName);
+                  const searchTerm = questionSearchQuery.trim().toLowerCase();
+                  const topicQs = searchTerm
+                    ? allTopicQs.filter(
+                        (q) =>
+                          topicName.toLowerCase().includes(searchTerm) ||
+                          (q.question || '').toLowerCase().includes(searchTerm) ||
+                          (q.options || []).some((o) => (o || '').toLowerCase().includes(searchTerm))
+                      )
+                    : allTopicQs;
+                  if (searchTerm && topicQs.length === 0) return null;
+                  const dupCount = countTopicDuplicates(allTopicQs);
+
                   return (
                     <div
                       key={topicName}
                       className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200">
-                        <h4 className="font-bold text-slate-900 flex items-center gap-2 min-w-0">
-                          <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
-                          <span className="truncate">{topicName}</span>
-                        </h4>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs font-mono tabular-nums text-slate-500">
+                        {renamingTopic === topicName ? (
+                          <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+                            <input
+                              type="text"
+                              value={renameTopicValue}
+                              onChange={(e) => setRenameTopicValue(e.target.value)}
+                              className="flex-1 px-2.5 py-1 text-sm font-semibold border border-indigo-300 rounded-md focus:ring-2 focus:ring-indigo-500 outline-none"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              disabled={savingRename}
+                              onClick={async () => {
+                                setSavingRename(true);
+                                const ok = await handleRenameTopic(topicName, renameTopicValue);
+                                setSavingRename(false);
+                                if (ok) {
+                                  setRenamingTopic(null);
+                                  setRenameTopicValue('');
+                                }
+                              }}
+                              className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{savingRename ? '...' : 'Save'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingTopic(null);
+                                setRenameTopicValue('');
+                              }}
+                              className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <h4 className="font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                            <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
+                            <span className="truncate">{topicName}</span>
+                          </h4>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <span className="text-xs font-mono tabular-nums text-slate-500 mr-1">
                             {topicQs.length} MCQs
                           </span>
+
+                          <button
+                            type="button"
+                            onClick={() => setPrintPaperTopic(topicName)}
+                            title="Print Exam Paper & Answer Key"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Print</span>
+                          </button>
+
+                          {renamingTopic !== topicName && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingTopic(topicName);
+                                setRenameTopicValue(topicName);
+                              }}
+                              title="Rename Topic"
+                              className="p-1.5 rounded-md text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {dupCount > 0 &&
+                            (confirmCleanDupTopic === topicName ? (
+                              <div className="flex items-center gap-1 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">
+                                <span className="text-[11px] font-semibold text-amber-800 whitespace-nowrap">
+                                  Remove {dupCount} dup?
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={cleaningDupTopic === topicName}
+                                  onClick={async () => {
+                                    setCleaningDupTopic(topicName);
+                                    await handleCleanupTopicDuplicates(topicName);
+                                    setCleaningDupTopic(null);
+                                    setConfirmCleanDupTopic(null);
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  {cleaningDupTopic === topicName ? '...' : 'Clean'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmCleanDupTopic(null)}
+                                  className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmCleanDupTopic(topicName)}
+                                title={`Remove ${dupCount} duplicate MCQ(s)`}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer"
+                              >
+                                <CopyCheck className="w-3.5 h-3.5" />
+                                <span>{dupCount}</span>
+                              </button>
+                            ))}
+
                           {confirmDeleteTopic === topicName ? (
                             <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-md px-2 py-1">
                               <span className="text-[11px] font-semibold text-rose-800 whitespace-nowrap">
-                                Delete all {topicQs.length}?
+                                Delete all {allTopicQs.length}?
                               </span>
                               <button
                                 type="button"
@@ -1278,7 +1534,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                                     handleCancelEditQuestion();
                                   }
                                 }}
-                                className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors"
+                                className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors cursor-pointer"
                               >
                                 {deletingTopic === topicName ? 'Deleting...' : 'Delete'}
                               </button>
@@ -1286,7 +1542,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                                 type="button"
                                 disabled={deletingTopic === topicName}
                                 onClick={() => setConfirmDeleteTopic(null)}
-                                className="px-2 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold transition-colors"
+                                className="px-2 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold transition-colors cursor-pointer"
                               >
                                 Cancel
                               </button>
@@ -1296,7 +1552,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                               type="button"
                               onClick={() => setConfirmDeleteTopic(topicName)}
                               title={`Delete entire topic "${topicName}"`}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               <span className="hidden sm:inline">Delete Topic</span>
@@ -1381,6 +1637,23 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
         )}
           </motion.div>
         </AnimatePresence>
+
+        {printPaperTopic && (
+          <PrintPaperModal
+            topicName={printPaperTopic}
+            questions={scopedQuestions.filter((q) => q.topic === printPaperTopic)}
+            onClose={() => setPrintPaperTopic(null)}
+          />
+        )}
+
+        {editingRoom && (
+          <EditTestRoomModal
+            room={editingRoom}
+            availableTopics={scopedTopics}
+            onClose={() => setEditingRoom(null)}
+            onSave={handleUpdateTestRoom}
+          />
+        )}
       </div>
     );
   }

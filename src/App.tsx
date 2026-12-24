@@ -28,7 +28,8 @@ import {
   Clock,
   AlertTriangle,
   LogOut,
-  EyeOff
+  EyeOff,
+  Languages
 } from 'lucide-react';
 import {
   auth,
@@ -55,6 +56,7 @@ import {
 import { StudentPortal } from './components/StudentPortal';
 import { TeacherPortal } from './components/TeacherPortal';
 import { AdminPortal } from './components/AdminPortal';
+import { getUiText, readSavedUiLang, saveUiLang, type UiLang } from './utils/i18n';
 import type {
   AdminTab,
   ExamResult,
@@ -98,6 +100,16 @@ export default function App() {
   // Navigation & Toast State
   const [viewMode, setViewMode] = useState<ViewMode>('student');
   const [toastMessage, setToastMessage] = useState<ToastMessage | null>(null);
+  const [uiLang, setUiLang] = useState<UiLang>(() => readSavedUiLang());
+  const uiText = useMemo(() => getUiText(uiLang), [uiLang]);
+
+  const toggleUiLang = useCallback(() => {
+    setUiLang((prev) => {
+      const next: UiLang = prev === 'en' ? 'ur' : 'en';
+      saveUiLang(next);
+      return next;
+    });
+  }, []);
 
   // Student Portal State
   const [studentStep, setStudentStep] = useState<StudentStep>('login');
@@ -227,6 +239,7 @@ export default function App() {
   const [newRoomId, setNewRoomId] = useState('');
   const [newRoomPass, setNewRoomPass] = useState('');
   const [newRoomTopic, setNewRoomTopic] = useState('');
+  const [newRoomTopics, setNewRoomTopics] = useState<string[]>([]);
   const [newRoomQCount, setNewRoomQCount] = useState(5);
   const [newRoomDuration, setNewRoomDuration] = useState(5);
   const [newRoomPassPct, setNewRoomPassPct] = useState(80);
@@ -235,6 +248,7 @@ export default function App() {
   const [newRoomEndsAt, setNewRoomEndsAt] = useState('');
   const [newRoomTargetClasses, setNewRoomTargetClasses] = useState('');
   const [newRoomHideFromList, setNewRoomHideFromList] = useState(false);
+  const [newRoomAllowReview, setNewRoomAllowReview] = useState(true);
 
   // Admin: Results Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -712,6 +726,11 @@ export default function App() {
     } else if (scopedTopics.length === 0) {
       setNewRoomTopic('');
     }
+    setNewRoomTopics((prev) => {
+      const valid = prev.filter((t) => scopedTopics.includes(t));
+      if (valid.length > 0) return valid;
+      return scopedTopics.length > 0 ? [scopedTopics[0]] : [];
+    });
     if (
       scopedTopics.length > 0 &&
       targetTopic !== '__NEW__' &&
@@ -778,9 +797,9 @@ export default function App() {
       if (
         !Array.isArray(explicitAnswers) &&
         state.selectedOptionIdx !== null &&
-        finalAnswers.length <= state.currentQuestionIdx
+        finalAnswers[state.currentQuestionIdx] === undefined
       ) {
-        finalAnswers.push(state.selectedOptionIdx);
+        finalAnswers[state.currentQuestionIdx] = state.selectedOptionIdx;
       }
 
       let correctCount = 0;
@@ -850,6 +869,7 @@ export default function App() {
         ...(currentSessionIdRef.current ? { sessionId: currentSessionIdRef.current } : {}),
         autoSubmittedReason: autoReason || 'Completed',
         answerBreakdown,
+        allowAnswerReview: state.activeRoom?.allowAnswerReview !== false,
         startedAt: state.testStartTime || nowTs,
         submittedAt: nowTs
       };
@@ -1616,20 +1636,25 @@ export default function App() {
         .trim()
         .toLowerCase();
 
+      const roomTopics = (
+        Array.isArray(matchedRoom.topics) && matchedRoom.topics.length > 0
+          ? matchedRoom.topics
+          : [matchedRoom.topic]
+      )
+        .map((t) => (t || '').trim().toLowerCase())
+        .filter(Boolean);
+      const roomTopicSet = new Set(roomTopics);
+
       const findTopicPool = (qList: Question[]) => {
         const scopedPool = qList.filter(
           (q) =>
-            (q.topic || '').trim().toLowerCase() ===
-              (matchedRoom!.topic || '').trim().toLowerCase() &&
+            roomTopicSet.has((q.topic || '').trim().toLowerCase()) &&
             (!roomOwnerKey ||
               (q.ownerKey || q.ownerEmail || q.ownerName || '').trim().toLowerCase() ===
                 roomOwnerKey)
         );
         if (scopedPool.length > 0) return scopedPool;
-        return qList.filter(
-          (q) =>
-            (q.topic || '').trim().toLowerCase() === (matchedRoom!.topic || '').trim().toLowerCase()
-        );
+        return qList.filter((q) => roomTopicSet.has((q.topic || '').trim().toLowerCase()));
       };
 
       let topicPool = findTopicPool(currentQuestions);
@@ -1777,11 +1802,27 @@ export default function App() {
     setUserAnswers(updatedAnswers);
 
     if (currentQuestionIdx + 1 < testQuestions.length) {
-      setCurrentQuestionIdx((prev) => prev + 1);
-      setSelectedOptionIdx(null);
+      const nextIdx = currentQuestionIdx + 1;
+      setCurrentQuestionIdx(nextIdx);
+      const saved = updatedAnswers[nextIdx];
+      setSelectedOptionIdx(saved !== undefined && saved >= 0 ? saved : null);
     } else {
       finishAndSubmitTest(updatedAnswers, 'Completed');
     }
+  };
+
+  const handleJumpToQuestion = (targetIdx: number) => {
+    if (isSubmittingTest || targetIdx < 0 || targetIdx >= testQuestions.length || targetIdx === currentQuestionIdx) {
+      return;
+    }
+    const updatedAnswers = [...userAnswers];
+    if (selectedOptionIdx !== null) {
+      updatedAnswers[currentQuestionIdx] = selectedOptionIdx;
+      setUserAnswers(updatedAnswers);
+    }
+    setCurrentQuestionIdx(targetIdx);
+    const saved = updatedAnswers[targetIdx];
+    setSelectedOptionIdx(saved !== undefined && saved >= 0 ? saved : null);
   };
 
   const handleQuitAndSubmitTest = () => {
@@ -1789,7 +1830,7 @@ export default function App() {
     if (questionTimerRef.current) clearInterval(questionTimerRef.current);
 
     const updatedAnswers = [...userAnswers];
-    if (selectedOptionIdx !== null && updatedAnswers.length <= currentQuestionIdx) {
+    if (selectedOptionIdx !== null) {
       updatedAnswers[currentQuestionIdx] = selectedOptionIdx;
     }
     finishAndSubmitTest(updatedAnswers, 'Quit & Submitted Early by Student');
@@ -2951,13 +2992,132 @@ export default function App() {
     return true;
   };
 
+  const handleRenameTopic = async (oldTopic: string, newTopicRaw: string): Promise<boolean> => {
+    const cleanOld = oldTopic.trim();
+    const cleanNew = newTopicRaw.replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!cleanOld || !cleanNew) {
+      showToast('Please enter a valid new topic name.', 'error');
+      return false;
+    }
+    if (cleanOld === cleanNew) return true;
+
+    const toUpdate = questions.filter((q) => {
+      if ((q.topic || '').trim() !== cleanOld) return false;
+      if (loggedInAdmin && loggedInAdmin.role !== 'power') {
+        return doesAdminOwnItem(q, loggedInAdmin);
+      }
+      return true;
+    });
+
+    if (toUpdate.length === 0) {
+      showToast('No questions found to rename in this topic.', 'info');
+      return false;
+    }
+
+    const updateIds = new Set(toUpdate.map((q) => q.id));
+
+    if (user && isFirebaseAdmin) {
+      try {
+        const CHUNK_SIZE = 450;
+        for (let i = 0; i < toUpdate.length; i += CHUNK_SIZE) {
+          const chunk = toUpdate.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          for (const q of chunk) {
+            batch.update(doc(db, 'questions', q.id), { topic: cleanNew });
+          }
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, 'questions');
+        return false;
+      }
+    } else {
+      setQuestions((prev) =>
+        prev.map((q) => (updateIds.has(q.id) ? { ...q, topic: cleanNew } : q))
+      );
+    }
+
+    if (targetTopic.trim() === cleanOld) setTargetTopic(cleanNew);
+    if (newRoomTopic.trim() === cleanOld) setNewRoomTopic(cleanNew);
+    setNewRoomTopics((prev) => prev.map((t) => (t === cleanOld ? cleanNew : t)));
+    showToast(`Renamed "${cleanOld}" to "${cleanNew}" (${toUpdate.length} MCQs).`, 'success');
+    return true;
+  };
+
+  const handleCleanupTopicDuplicates = async (topicName: string): Promise<number> => {
+    const cleanTopic = topicName.trim();
+    if (!cleanTopic) return 0;
+
+    const topicQs = questions
+      .filter((q) => {
+        if ((q.topic || '').trim() !== cleanTopic) return false;
+        if (loggedInAdmin && loggedInAdmin.role !== 'power') {
+          return doesAdminOwnItem(q, loggedInAdmin);
+        }
+        return true;
+      })
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+    const seen = new Set<string>();
+    const duplicates: Question[] = [];
+    for (const q of topicQs) {
+      const stemKey = normalizeQuestionKey(q.question);
+      const optsKey = (q.options || []).map((o) => normalizeQuestionKey(o)).join('|');
+      const key = `${stemKey}::${optsKey}`;
+      if (stemKey && seen.has(key)) {
+        duplicates.push(q);
+      } else if (stemKey) {
+        seen.add(key);
+      }
+    }
+
+    if (duplicates.length === 0) {
+      showToast(`No duplicates found in "${cleanTopic}".`, 'info');
+      return 0;
+    }
+
+    const dupIds = new Set(duplicates.map((q) => q.id));
+    if (user && isFirebaseAdmin) {
+      try {
+        const CHUNK_SIZE = 450;
+        for (let i = 0; i < duplicates.length; i += CHUNK_SIZE) {
+          const chunk = duplicates.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          for (const q of chunk) {
+            batch.delete(doc(db, 'questions', q.id));
+          }
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, 'questions');
+        return 0;
+      }
+    } else {
+      setQuestions((prev) => prev.filter((q) => !dupIds.has(q.id)));
+    }
+
+    showToast(
+      `Removed ${duplicates.length} duplicate MCQ${duplicates.length === 1 ? '' : 's'} from "${cleanTopic}".`,
+      'success'
+    );
+    return duplicates.length;
+  };
+
   const handleCreateTestRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = newRoomId.trim().toUpperCase();
     const cleanPass = newRoomPass.trim();
 
-    if (!cleanId || !cleanPass || !newRoomTopic) {
-      showToast('Please enter Test ID, Test Password, and Subject/Topic.', 'error');
+    const selectedTopics = Array.from(
+      new Set(
+        (newRoomTopics.length > 0 ? newRoomTopics : newRoomTopic ? [newRoomTopic] : [])
+          .map((t) => t.trim())
+          .filter(Boolean)
+      )
+    ).slice(0, 20);
+
+    if (!cleanId || !cleanPass || selectedTopics.length === 0) {
+      showToast('Please enter Test ID, Test Password, and at least one Subject/Topic.', 'error');
       return;
     }
 
@@ -2974,17 +3134,20 @@ export default function App() {
     }
 
     const parsedClasses = parseTargetClassesInput(newRoomTargetClasses);
+    const topicLabel = selectedTopics.join(' + ').slice(0, 120);
 
     const roomData: Omit<TestRoom, 'id'> = {
       testId: cleanId,
       testPassword: cleanPass,
-      topic: newRoomTopic,
+      topic: topicLabel,
+      topics: selectedTopics,
       questionsPerStudent: Math.max(1, Number(newRoomQCount) || 5),
       durationMinutes: Math.max(1, Number(newRoomDuration) || 5),
       passingPercentage: Math.min(100, Math.max(1, Number(newRoomPassPct) || 80)),
       singleAttemptOnly: Boolean(newRoomSingleAttempt),
       maxViolations: MAX_EXAM_VIOLATIONS,
       hideFromList: Boolean(newRoomHideFromList),
+      allowAnswerReview: Boolean(newRoomAllowReview),
       ...(parsedClasses.length > 0 ? { targetClasses: parsedClasses } : {}),
       ...(parsedStartsAt && Number.isFinite(parsedStartsAt) ? { startsAt: parsedStartsAt } : {}),
       ...(parsedEndsAt && Number.isFinite(parsedEndsAt) ? { endsAt: parsedEndsAt } : {}),
@@ -3005,6 +3168,7 @@ export default function App() {
         setNewRoomEndsAt('');
         setNewRoomTargetClasses('');
         setNewRoomHideFromList(false);
+        setNewRoomAllowReview(true);
         showToast(`Test Room "${cleanId}" saved to Firebase Cloud.`, 'success');
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, 'testRooms');
@@ -3018,11 +3182,97 @@ export default function App() {
       setNewRoomEndsAt('');
       setNewRoomTargetClasses('');
       setNewRoomHideFromList(false);
+      setNewRoomAllowReview(true);
       showToast(
         `Test Room "${cleanId}" created in LOCAL MODE only (not visible on other PCs). Sign in with Google to sync to cloud.`,
         'warning'
       );
     }
+  };
+
+  const handleUpdateTestRoom = async (
+    roomId: string,
+    payload: {
+      testId: string;
+      testPassword: string;
+      topics: string[];
+      questionsPerStudent: number;
+      durationMinutes: number;
+      passingPercentage: number;
+      singleAttemptOnly: boolean;
+      hideFromList: boolean;
+      allowAnswerReview: boolean;
+      targetClassesInput: string;
+      startsAtInput: string;
+      endsAtInput: string;
+    }
+  ): Promise<boolean> => {
+    const existingRoom = testRooms.find((r) => r.id === roomId);
+    if (!existingRoom) {
+      showToast('Test Room not found.', 'error');
+      return false;
+    }
+    if (loggedInAdmin && loggedInAdmin.role !== 'power' && !doesAdminOwnItem(existingRoom, loggedInAdmin)) {
+      showToast('You can only edit your own Test Rooms.', 'error');
+      return false;
+    }
+
+    const cleanId = payload.testId.trim().toUpperCase().slice(0, 64);
+    const cleanPass = payload.testPassword.trim().slice(0, 128);
+    const cleanTopics = Array.from(
+      new Set(payload.topics.map((t) => t.trim()).filter(Boolean))
+    ).slice(0, 20);
+
+    if (!cleanId || !cleanPass || cleanTopics.length === 0) {
+      showToast('Enter Test ID, Password, and select at least one topic.', 'error');
+      return false;
+    }
+    if (testRooms.some((r) => r.id !== roomId && r.testId.toUpperCase() === cleanId)) {
+      showToast('Another Test Room already uses that Test ID.', 'error');
+      return false;
+    }
+
+    const parsedStartsAt = payload.startsAtInput ? new Date(payload.startsAtInput).getTime() : undefined;
+    const parsedEndsAt = payload.endsAtInput ? new Date(payload.endsAtInput).getTime() : undefined;
+    if (parsedStartsAt && parsedEndsAt && parsedEndsAt <= parsedStartsAt) {
+      showToast('Exam End time must be after Exam Start time.', 'error');
+      return false;
+    }
+
+    const parsedClasses = parseTargetClassesInput(payload.targetClassesInput);
+    const topicLabel = cleanTopics.join(' + ').slice(0, 120);
+
+    const updatedFields: Partial<TestRoom> = {
+      testId: cleanId,
+      testPassword: cleanPass,
+      topic: topicLabel,
+      topics: cleanTopics,
+      questionsPerStudent: Math.min(200, Math.max(1, Number(payload.questionsPerStudent) || 5)),
+      durationMinutes: Math.min(300, Math.max(1, Number(payload.durationMinutes) || 5)),
+      passingPercentage: Math.min(100, Math.max(1, Number(payload.passingPercentage) || 80)),
+      singleAttemptOnly: Boolean(payload.singleAttemptOnly),
+      hideFromList: Boolean(payload.hideFromList),
+      allowAnswerReview: Boolean(payload.allowAnswerReview),
+      targetClasses: parsedClasses,
+      ...(parsedStartsAt && Number.isFinite(parsedStartsAt) ? { startsAt: parsedStartsAt } : {}),
+      ...(parsedEndsAt && Number.isFinite(parsedEndsAt) ? { endsAt: parsedEndsAt } : {})
+    };
+
+    if (user && isFirebaseAdmin) {
+      try {
+        await updateDoc(doc(db, 'testRooms', roomId), updatedFields);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `testRooms/${roomId}`);
+        return false;
+      }
+    } else {
+      setTestRooms((prev) =>
+        prev.map((r) => (r.id === roomId ? { ...r, ...updatedFields } : r))
+      );
+    }
+
+    showToast(`Updated Test Room "${cleanId}".`, 'success');
+    return true;
   };
 
   const handleDeleteTestRoom = async (roomId: string) => {
@@ -3445,7 +3695,9 @@ export default function App() {
                 alt="NIMS Exam Portal Logo"
                 className="h-9 w-auto object-contain shrink-0"
               />
-              <span>NIMS Exam Portal</span>
+              <span className={uiLang === 'ur' ? 'font-urdu text-lg leading-none' : ''}>
+                {uiText.brand}
+              </span>
             </button>
 
             {/* Zone 2: Clean single-line 3-portal navigation links */}
@@ -3460,7 +3712,9 @@ export default function App() {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>Student Portal</span>
+                  <span className={uiLang === 'ur' ? 'font-urdu text-base leading-none' : ''}>
+                    {uiText.studentPortal}
+                  </span>
                   {viewMode === 'student' && (
                     <motion.span
                       layoutId="portal-nav-underline"
@@ -3483,7 +3737,9 @@ export default function App() {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>Teacher Portal</span>
+                  <span className={uiLang === 'ur' ? 'font-urdu text-base leading-none' : ''}>
+                    {uiText.teacherPortal}
+                  </span>
                   {(viewMode === 'teacherLogin' || viewMode === 'teacherDashboard') && (
                     <motion.span
                       layoutId="portal-nav-underline"
@@ -3506,7 +3762,9 @@ export default function App() {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>Admin Console</span>
+                  <span className={uiLang === 'ur' ? 'font-urdu text-base leading-none' : ''}>
+                    {uiText.adminConsole}
+                  </span>
                   {(viewMode === 'adminLogin' || viewMode === 'adminDashboard') && (
                     <motion.span
                       layoutId="portal-nav-underline"
@@ -3518,8 +3776,19 @@ export default function App() {
               </nav>
             )}
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Zone 3: Language Toggle + Single Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleUiLang}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Toggle English / Urdu labels"
+            >
+              <Languages className="w-3.5 h-3.5 text-indigo-600" />
+              <span className={uiLang === 'en' ? 'font-urdu text-sm leading-none' : ''}>
+                {uiLang === 'en' ? 'اردو' : 'EN'}
+              </span>
+            </button>
             {viewMode === 'student' && studentStep === 'testing' ? (
               <div className="flex items-center gap-3">
                 {tabWarnings > 0 && (
@@ -3630,7 +3899,7 @@ export default function App() {
                   className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200"
                 />
               )}
-              <span className="relative z-10">Students</span>
+              <span className="relative z-10">{uiText.studentsShort}</span>
             </button>
             <button
               type="button"
@@ -3653,7 +3922,7 @@ export default function App() {
                   className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200"
                 />
               )}
-              <span className="relative z-10">Teacher</span>
+              <span className="relative z-10">{uiText.teacherShort}</span>
             </button>
             <button
               type="button"
@@ -3674,7 +3943,7 @@ export default function App() {
                   className="absolute inset-0 bg-white rounded-md shadow-xs border border-slate-200"
                 />
               )}
-              <span className="relative z-10">Admin Console</span>
+              <span className="relative z-10">{uiText.adminConsole}</span>
             </button>
           </div>
         )}
@@ -3738,6 +4007,8 @@ export default function App() {
             isSubmittingTest={isSubmittingTest}
             handleQuitAndSubmitTest={handleQuitAndSubmitTest}
             handleNextQuestion={handleNextQuestion}
+            handleJumpToQuestion={handleJumpToQuestion}
+            userAnswers={userAnswers}
             activeResult={activeResult}
             isCloudSynced={Boolean(user)}
             isJoiningRoom={isJoiningRoom}
@@ -3800,6 +4071,8 @@ export default function App() {
             setNewRoomPass={setNewRoomPass}
             newRoomTopic={newRoomTopic}
             setNewRoomTopic={setNewRoomTopic}
+            newRoomTopics={newRoomTopics}
+            setNewRoomTopics={setNewRoomTopics}
             newRoomQCount={newRoomQCount}
             setNewRoomQCount={setNewRoomQCount}
             newRoomDuration={newRoomDuration}
@@ -3816,7 +4089,10 @@ export default function App() {
             setNewRoomTargetClasses={setNewRoomTargetClasses}
             newRoomHideFromList={newRoomHideFromList}
             setNewRoomHideFromList={setNewRoomHideFromList}
+            newRoomAllowReview={newRoomAllowReview}
+            setNewRoomAllowReview={setNewRoomAllowReview}
             handleCreateTestRoom={handleCreateTestRoom}
+            handleUpdateTestRoom={handleUpdateTestRoom}
             handleDeleteTestRoom={handleDeleteTestRoom}
             handleShareTestRoom={handleShareTestRoom}
             qEntryMode={qEntryMode}
@@ -3842,6 +4118,8 @@ export default function App() {
             handleUpdateQuestion={handleUpdateQuestion}
             handleDeleteQuestion={handleDeleteQuestion}
             handleDeleteTopic={handleDeleteTopic}
+            handleRenameTopic={handleRenameTopic}
+            handleCleanupTopicDuplicates={handleCleanupTopicDuplicates}
           />
         ) : (
           <AdminPortal
@@ -3918,6 +4196,8 @@ export default function App() {
             setNewRoomPass={setNewRoomPass}
             newRoomTopic={newRoomTopic}
             setNewRoomTopic={setNewRoomTopic}
+            newRoomTopics={newRoomTopics}
+            setNewRoomTopics={setNewRoomTopics}
             newRoomQCount={newRoomQCount}
             setNewRoomQCount={setNewRoomQCount}
             newRoomDuration={newRoomDuration}
@@ -3934,7 +4214,10 @@ export default function App() {
             setNewRoomTargetClasses={setNewRoomTargetClasses}
             newRoomHideFromList={newRoomHideFromList}
             setNewRoomHideFromList={setNewRoomHideFromList}
+            newRoomAllowReview={newRoomAllowReview}
+            setNewRoomAllowReview={setNewRoomAllowReview}
             handleCreateTestRoom={handleCreateTestRoom}
+            handleUpdateTestRoom={handleUpdateTestRoom}
             handleDeleteTestRoom={handleDeleteTestRoom}
             handleShareTestRoom={handleShareTestRoom}
             qEntryMode={qEntryMode}
@@ -3960,6 +4243,8 @@ export default function App() {
             handleUpdateQuestion={handleUpdateQuestion}
             handleDeleteQuestion={handleDeleteQuestion}
             handleDeleteTopic={handleDeleteTopic}
+            handleRenameTopic={handleRenameTopic}
+            handleCleanupTopicDuplicates={handleCleanupTopicDuplicates}
             newSubName={newSubName}
             setNewSubName={setNewSubName}
             newSubEmail={newSubEmail}

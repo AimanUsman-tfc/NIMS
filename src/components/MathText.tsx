@@ -84,20 +84,20 @@ export const MathText: React.FC<MathTextProps> = ({ text, className = '' }) => {
 
   if (!hasMath || !renderedParts) {
     return (
-      <bdi dir={isRtl ? 'rtl' : 'auto'} className={className}>
+      <bdi dir={isRtl ? 'rtl' : 'auto'} className={`${isRtl ? 'font-urdu' : ''} ${className}`.trim()}>
         {safeText}
       </bdi>
     );
   }
 
   return (
-    <bdi dir={isRtl ? 'rtl' : 'auto'} className={className}>
+    <bdi dir={isRtl ? 'rtl' : 'auto'} className={`${isRtl ? 'font-urdu' : ''} ${className}`.trim()}>
       {renderedParts.map((part, idx) =>
         part.type === 'math' ? (
           <bdi
             key={idx}
             dir="ltr"
-            className={part.display ? 'block my-1 overflow-x-auto' : 'inline-block align-middle mx-0.5'}
+            className={part.display ? 'block my-1 overflow-x-auto font-sans' : 'inline-block align-middle mx-0.5 font-sans'}
             dangerouslySetInnerHTML={{ __html: part.content }}
           />
         ) : (

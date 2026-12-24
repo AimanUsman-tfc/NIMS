@@ -16,6 +16,8 @@ export interface TestRoom {
   maxViolations?: number;
   targetClasses?: string[];
   hideFromList?: boolean;
+  topics?: string[];
+  allowAnswerReview?: boolean;
   createdAt: number;
 }
 
@@ -72,6 +74,7 @@ export interface ExamResult {
   sessionId?: string;
   autoSubmittedReason: string;
   answerBreakdown?: AnswerBreakdownItem[];
+  allowAnswerReview?: boolean;
   startedAt?: number;
   submittedAt: number;
 }

@@ -24,13 +24,64 @@
     -moz-user-select: none;
     -webkit-touch-callout: none;
   }
+
+  .font-urdu {
+    font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Nafees Web Naskh", serif;
+    line-height: 2.05;
+  }
+}
+
+.nims-print-sheet {
+  background: #ffffff;
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  body {
+    background: #ffffff !important;
+  }
+
   .nims-exam-protected,
   .nims-print-hide {
     display: none !important;
     visibility: hidden !important;
   }
-}
 
+  /* When a dedicated print modal is open, hide everything outside it */
+  body.nims-printing-modal * {
+    visibility: hidden !important;
+  }
+  body.nims-printing-modal .nims-print-modal-root,
+  body.nims-printing-modal .nims-print-modal-root * {
+    visibility: visible !important;
+  }
+  body.nims-printing-modal .nims-print-modal-root {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+  }
+  body.nims-printing-modal .nims-print-hide-in-modal {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  .nims-print-break-before {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  .nims-print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

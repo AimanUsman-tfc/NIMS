@@ -21,6 +21,8 @@
         "maxViolations": { "type": "number" },
         "targetClasses": { "type": "array" },
         "hideFromList": { "type": "boolean" },
+        "topics": { "type": "array" },
+        "allowAnswerReview": { "type": "boolean" },
         "createdAt": { "type": "number" }
       },
       "required": ["testId", "testPassword", "topic", "questionsPerStudent", "durationMinutes", "passingPercentage", "ownerUid", "createdAt"]
@@ -73,6 +75,7 @@
         "sessionId": { "type": "string", "maxLength": 128 },
         "autoSubmittedReason": { "type": "string", "maxLength": 200 },
         "answerBreakdown": { "type": "array" },
+        "allowAnswerReview": { "type": "boolean" },
         "startedAt": { "type": "number" },
         "submittedAt": { "type": "number" }
       },

@@ -61,7 +61,7 @@ service cloud.firestore {
     // Entity Validation Blueprints
     function isValidTestRoom(data) {
       return data.keys().hasAll(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'createdAt']) &&
-        data.keys().hasOnly(['testId', 'testPassword', 'topic', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'singleAttemptOnly', 'startsAt', 'endsAt', 'maxViolations', 'targetClasses', 'hideFromList', 'createdAt']) &&
+        data.keys().hasOnly(['testId', 'testPassword', 'topic', 'topics', 'questionsPerStudent', 'durationMinutes', 'passingPercentage', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'singleAttemptOnly', 'startsAt', 'endsAt', 'maxViolations', 'targetClasses', 'hideFromList', 'allowAnswerReview', 'createdAt']) &&
         data.testId is string && data.testId.size() >= 2 && data.testId.size() <= 64 &&
         data.testPassword is string && data.testPassword.size() >= 1 && data.testPassword.size() <= 128 &&
         data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
@@ -78,7 +78,9 @@ service cloud.firestore {
         (!('endsAt' in data) || data.endsAt is number) &&
         (!('maxViolations' in data) || (data.maxViolations is number && data.maxViolations >= 1 && data.maxViolations <= 10)) &&
         (!('targetClasses' in data) || (data.targetClasses is list && data.targetClasses.size() <= 20)) &&
-        (!('hideFromList' in data) || data.hideFromList is bool);
+        (!('hideFromList' in data) || data.hideFromList is bool) &&
+        (!('topics' in data) || (data.topics is list && data.topics.size() >= 1 && data.topics.size() <= 20)) &&
+        (!('allowAnswerReview' in data) || data.allowAnswerReview is bool);
     }
 
     function isValidQuestion(data) {
@@ -101,7 +103,7 @@ service cloud.firestore {
 
     function isValidExamResult(data) {
       return data.keys().hasAll(['studentUid', 'studentName', 'studentRollNo', 'studentEmail', 'testId', 'topic', 'correctAnswers', 'totalQuestions', 'percentage', 'passed', 'timeTakenSeconds', 'submittedAt']) &&
-        data.keys().hasOnly(['studentUid', 'studentName', 'studentRollNo', 'studentClass', 'studentEmail', 'testId', 'topic', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'correctAnswers', 'totalQuestions', 'percentage', 'passingPercentage', 'passed', 'timeTakenSeconds', 'tabWarnings', 'violationLog', 'minorEventsCount', 'fastAnswersCount', 'deviceInfo', 'integrityStatus', 'sessionId', 'autoSubmittedReason', 'answerBreakdown', 'startedAt', 'submittedAt']) &&
+        data.keys().hasOnly(['studentUid', 'studentName', 'studentRollNo', 'studentClass', 'studentEmail', 'testId', 'topic', 'ownerUid', 'ownerKey', 'ownerEmail', 'ownerName', 'correctAnswers', 'totalQuestions', 'percentage', 'passingPercentage', 'passed', 'timeTakenSeconds', 'tabWarnings', 'violationLog', 'minorEventsCount', 'fastAnswersCount', 'deviceInfo', 'integrityStatus', 'sessionId', 'autoSubmittedReason', 'answerBreakdown', 'allowAnswerReview', 'startedAt', 'submittedAt']) &&
         data.studentUid is string && data.studentUid == request.auth.uid &&
         data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
         data.studentRollNo is string && data.studentRollNo.size() >= 1 && data.studentRollNo.size() <= 64 &&
@@ -125,6 +127,7 @@ service cloud.firestore {
         (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128)) &&
         (!('autoSubmittedReason' in data) || (data.autoSubmittedReason is string && data.autoSubmittedReason.size() <= 200)) &&
         (!('answerBreakdown' in data) || (data.answerBreakdown is list && data.answerBreakdown.size() <= 200)) &&
+        (!('allowAnswerReview' in data) || data.allowAnswerReview is bool) &&
         (!('startedAt' in data) || data.startedAt is number) &&
         (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
         (!('ownerKey' in data) || (data.ownerKey is string && data.ownerKey.size() <= 160)) &&
