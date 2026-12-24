@@ -21,11 +21,15 @@ import {
   Maximize2,
   Search,
   Printer,
-  Grid3X3
+  Grid3X3,
+  RotateCcw
 } from 'lucide-react';
 import { formatTime } from '../utils/examHelpers';
 import { MathText, isRtlText } from './MathText';
 import { doesRoomMatchStudentClass } from '../utils/antiCheat';
+import { getUiText, type UiLang } from '../utils/i18n';
+import type { ExamDraftState } from '../utils/examDraft';
+import { PassCertificateModal } from './PassCertificateModal';
 import type {
   ExamResult,
   ShuffledQuestion,
@@ -93,6 +97,10 @@ interface StudentPortalProps {
   onEnterFullscreen: () => void;
   tabWarnings: number;
   maxViolations: number;
+  uiLang: UiLang;
+  pendingExamDraft: ExamDraftState | null;
+  onResumeExamDraft: () => void;
+  onDiscardExamDraft: () => void;
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -153,9 +161,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   isExamFullscreen,
   onEnterFullscreen,
   tabWarnings,
-  maxViolations
+  maxViolations,
+  uiLang,
+  pendingExamDraft,
+  onResumeExamDraft,
+  onDiscardExamDraft
 }) => {
+  const uiText = getUiText(uiLang);
+  const isUiUr = uiLang === 'ur';
   const [showBreakdown, setShowBreakdown] = useState(false);
+  const [showCertificateModal, setShowCertificateModal] = useState(false);
   const [showStudentSecret, setShowStudentSecret] = useState(false);
   const [showRoomSecret, setShowRoomSecret] = useState(false);
   const [roomSearchQuery, setRoomSearchQuery] = useState('');
@@ -520,13 +535,53 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }
 
   if (studentStep === 'registration') {
+    const draftAnsweredCount = pendingExamDraft
+      ? (pendingExamDraft.userAnswers || []).filter((a) => a !== null && a !== undefined && a >= 0).length
+      : 0;
+    const draftMinsLeft = pendingExamDraft
+      ? Math.max(1, Math.ceil((pendingExamDraft.examEndsAt - Date.now()) / 60_000))
+      : 0;
+
     return (
+      <div className="space-y-6">
+        {pendingExamDraft && (
+          <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+            <div className={`space-y-1 ${isUiUr ? 'text-right' : 'text-left'}`} dir={isUiUr ? 'rtl' : 'ltr'}>
+              <p className={`text-sm font-bold text-amber-950 flex items-center gap-2 ${isUiUr ? 'font-urdu text-base flex-row-reverse justify-end' : ''}`}>
+                <RotateCcw className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>{uiText.resumeTitle}: {pendingExamDraft.activeRoom.testId}</span>
+              </p>
+              <p className={`text-xs text-amber-900 ${isUiUr ? 'font-urdu leading-relaxed' : ''}`}>
+                {uiText.resumeBody} ({uiText.answeredLabel}: {draftAnsweredCount}/{pendingExamDraft.testQuestions.length} · {uiText.timeLeftLabel}: ~{draftMinsLeft} min)
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onResumeExamDraft}
+                className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {uiText.resumeButton}
+              </button>
+              <button
+                type="button"
+                onClick={onDiscardExamDraft}
+                className="px-3 py-2 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {uiText.discardDraft}
+              </button>
+            </div>
+          </div>
+        )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Join Exam Room Form */}
         <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-5 mb-6 border-b border-slate-200">
             <div>
-              <h2 className="text-xl font-bold text-slate-900">Enter Examination Room</h2>
+              <h2 className={`text-xl font-bold text-slate-900 ${isUiUr ? 'font-urdu' : ''}`}>
+                {uiText.lobbyJoinTitle}
+              </h2>
               <p className="text-xs text-slate-500 mt-1">
                 Signed in as <span className="font-semibold text-slate-800">{studentEmail}</span>
                 {' · '}
@@ -971,6 +1026,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           </div>
         </div>
       </div>
+      </div>
     );
   }
 
@@ -1240,20 +1296,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
             {/* Question Navigator Jump Grid */}
             <div className="mt-6 pt-4 border-t border-slate-100">
-              <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+              <div className={`flex items-center justify-between gap-2 mb-2.5 flex-wrap ${isUiUr ? 'flex-row-reverse' : ''}`}>
+                <div className={`flex items-center gap-1.5 text-xs font-bold text-slate-700 ${isUiUr ? 'font-urdu text-sm flex-row-reverse' : ''}`}>
                   <Grid3X3 className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Question Navigator</span>
+                  <span>{uiText.questionNavigator}</span>
                 </div>
                 <div className="flex items-center gap-3 text-[11px] text-slate-500">
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" /> Current
+                    <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" /> {uiText.navCurrent}
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> Answered
+                    <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> {uiText.navAnswered}
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-slate-200 inline-block" /> Pending
+                    <span className="w-2.5 h-2.5 rounded-xs bg-slate-200 inline-block" /> {uiText.navPending}
                   </span>
                 </div>
               </div>
@@ -1288,28 +1344,28 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 type="button"
                 disabled={isSubmittingTest}
                 onClick={handleQuitAndSubmitTest}
-                className="px-4 py-2.5 rounded-lg font-semibold text-xs sm:text-sm text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                className={`px-4 py-2.5 rounded-lg font-semibold text-xs sm:text-sm text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer ${isUiUr ? 'font-urdu' : ''}`}
               >
                 <LogOut className="w-4 h-4" />
-                <span>Quit &amp; Submit</span>
+                <span>{uiText.quitAndSubmit}</span>
               </button>
 
               <button
                 type="button"
                 disabled={selectedOptionIdx === null || isSubmittingTest}
                 onClick={handleNextQuestion}
-                className={`px-6 py-2.5 rounded-lg font-semibold text-sm flex items-center gap-2 transition-colors ${
+                className={`px-6 py-2.5 rounded-lg font-semibold text-sm flex items-center gap-2 transition-colors ${isUiUr ? 'font-urdu' : ''} ${
                   selectedOptionIdx === null
                     ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
                     : currentQuestionIdx + 1 === testQuestions.length
-                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                    : 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer'
                 }`}
               >
                 <span>
                   {currentQuestionIdx + 1 === testQuestions.length
-                    ? 'Finish & Submit Exam'
-                    : 'Next Question'}
+                    ? uiText.finishAndSubmit
+                    : uiText.nextQuestion}
                 </span>
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -1324,14 +1380,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
   if (studentStep === 'result' && activeResult) {
     return (
+      <>
       <div className="max-w-3xl mx-auto bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
         <div
           className={`p-6 sm:p-8 text-center text-white ${
             activeResult.passed ? 'bg-emerald-700' : 'bg-rose-700'
           }`}
         >
-          <p className="text-xs font-semibold uppercase tracking-wider text-white/80 mb-2">
-            NIMS Exam Portal · Official Result Scorecard
+          <p className={`text-xs font-semibold uppercase tracking-wider text-white/80 mb-2 ${isUiUr ? 'font-urdu text-sm tracking-normal' : ''}`}>
+            {uiText.scorecardHeader}
           </p>
           <div className="w-14 h-14 bg-white/15 rounded-xl flex items-center justify-center mx-auto mb-3">
             {activeResult.passed ? (
@@ -1340,11 +1397,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               <XCircle className="w-8 h-8 text-white" />
             )}
           </div>
-          <p className="text-xs font-bold uppercase tracking-widest mb-1">
-            {activeResult.passed ? 'PASSED ASSESSMENT' : 'FAILED ASSESSMENT'}
+          <p className={`text-xs font-bold uppercase tracking-widest mb-1 ${isUiUr ? 'font-urdu text-base tracking-normal' : ''}`}>
+            {activeResult.passed ? uiText.passedAssessment : uiText.failedAssessment}
           </p>
           <h2 className="text-3xl sm:text-4xl font-extrabold font-mono tabular-nums">
-            {activeResult.percentage}% Score
+            {activeResult.percentage}% {uiText.scoreLabel}
           </h2>
           <p className="text-white/90 text-sm mt-2">
             {activeResult.passed
@@ -1360,11 +1417,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         <div className="p-6 sm:p-8 space-y-6">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pb-6 border-b border-slate-200 text-sm">
             <div>
-              <span className="text-slate-500 block text-xs">Student Name</span>
+              <span className={`text-slate-500 block text-xs ${isUiUr ? 'font-urdu' : ''}`}>{uiText.studentName}</span>
               <span className="font-semibold text-slate-900">{activeResult.studentName}</span>
             </div>
             <div>
-              <span className="text-slate-500 block text-xs">Roll Number</span>
+              <span className={`text-slate-500 block text-xs ${isUiUr ? 'font-urdu' : ''}`}>{uiText.rollNumber}</span>
               <span className="font-semibold font-mono text-indigo-700">
                 {activeResult.studentRollNo}
                 {activeResult.studentClass ? (
@@ -1375,30 +1432,32 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               </span>
             </div>
             <div>
-              <span className="text-slate-500 block text-xs">Test ID</span>
+              <span className={`text-slate-500 block text-xs ${isUiUr ? 'font-urdu' : ''}`}>{uiText.testId}</span>
               <span className="font-semibold font-mono text-slate-800">{activeResult.testId}</span>
             </div>
             <div>
-              <span className="text-slate-500 block text-xs">Subject</span>
-              <span className="font-semibold text-slate-900">{activeResult.topic}</span>
+              <span className={`text-slate-500 block text-xs ${isUiUr ? 'font-urdu' : ''}`}>{uiText.subject}</span>
+              <span className="font-semibold text-slate-900">
+                <MathText text={activeResult.topic} />
+              </span>
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-4 text-center">
             <div className="p-4 rounded-lg border border-slate-200">
-              <span className="text-xs text-slate-500 block mb-1">Correct Answers</span>
+              <span className={`text-xs text-slate-500 block mb-1 ${isUiUr ? 'font-urdu' : ''}`}>{uiText.correctAnswers}</span>
               <span className="text-xl sm:text-2xl font-bold text-emerald-700 font-mono tabular-nums">
                 {activeResult.correctAnswers}/{activeResult.totalQuestions}
               </span>
             </div>
             <div className="p-4 rounded-lg border border-slate-200">
-              <span className="text-xs text-slate-500 block mb-1">Time Taken</span>
+              <span className={`text-xs text-slate-500 block mb-1 ${isUiUr ? 'font-urdu' : ''}`}>{uiText.timeTaken}</span>
               <span className="text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums">
                 {formatTime(activeResult.timeTakenSeconds)}
               </span>
             </div>
             <div className="p-4 rounded-lg border border-slate-200">
-              <span className="text-xs text-slate-500 block mb-1">Outcome</span>
+              <span className={`text-xs text-slate-500 block mb-1 ${isUiUr ? 'font-urdu' : ''}`}>{uiText.outcome}</span>
               <span
                 className={`text-xl font-bold inline-flex items-center gap-1.5 ${
                   activeResult.passed ? 'text-emerald-700' : 'text-rose-700'
@@ -1409,7 +1468,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 ) : (
                   <XCircle className="w-5 h-5" />
                 )}
-                <span>{activeResult.passed ? 'PASS' : 'FAIL'}</span>
+                <span className={isUiUr ? 'font-urdu' : ''}>
+                  {activeResult.passed ? uiText.pass : uiText.fail}
+                </span>
               </span>
             </div>
           </div>
@@ -1418,15 +1479,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                <strong>Submission Note:</strong> {activeResult.autoSubmittedReason}
+                <strong>{uiText.submissionNote}:</strong> {activeResult.autoSubmittedReason}
               </span>
             </div>
           )}
 
           {activeResult.allowAnswerReview === false ? (
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 flex items-center gap-2">
+            <div className={`p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 flex items-center gap-2 ${isUiUr ? 'font-urdu flex-row-reverse text-right' : ''}`}>
               <ShieldCheck className="w-4 h-4 text-slate-500 shrink-0" />
-              <span>Detailed answer review is turned off by your instructor for this exam.</span>
+              <span>{uiText.reviewDisabled}</span>
             </div>
           ) : (
             activeResult.answerBreakdown &&
@@ -1435,9 +1496,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowBreakdown((prev) => !prev)}
-                  className="w-full flex items-center justify-between text-sm font-semibold text-slate-800 hover:text-indigo-700 py-1 cursor-pointer nims-print-hide"
+                  className={`w-full flex items-center justify-between text-sm font-semibold text-slate-800 hover:text-indigo-700 py-1 cursor-pointer nims-print-hide ${isUiUr ? 'font-urdu flex-row-reverse' : ''}`}
                 >
-                  <span>Review Answer Breakdown ({activeResult.answerBreakdown.length} Questions)</span>
+                  <span>
+                    {uiText.reviewBreakdown} ({activeResult.answerBreakdown.length} {uiText.questionsWord})
+                  </span>
                   {showBreakdown ? (
                     <ChevronUp className="w-4 h-4" />
                   ) : (
@@ -1470,14 +1533,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                             </span>
                           </p>
                           <p className="text-xs text-slate-700">
-                            Your Answer:{' '}
+                            {uiText.yourAnswer}:{' '}
                             <strong className={item.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
                               <MathText text={item.selectedOption} />
                             </strong>
                           </p>
                           {!item.isCorrect && (
                             <p className="text-xs text-emerald-800 mt-1">
-                              Correct Answer:{' '}
+                              {uiText.correctAnswer}:{' '}
                               <strong>
                                 <MathText text={item.correctOption} />
                               </strong>
@@ -1493,6 +1556,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           )}
 
           <div className="flex flex-col sm:flex-row gap-2.5 nims-print-hide">
+            {activeResult.passed && (
+              <button
+                type="button"
+                onClick={() => setShowCertificateModal(true)}
+                className={`flex-1 py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer ${isUiUr ? 'font-urdu' : ''}`}
+              >
+                <Award className="w-4 h-4" />
+                <span>{uiText.viewCertificate}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1502,22 +1575,30 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   // Ignore print errors in restricted contexts
                 }
               }}
-              className="flex-1 py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              className={`flex-1 py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer ${isUiUr ? 'font-urdu' : ''}`}
             >
               <Printer className="w-4 h-4" />
-              <span>Print / Save Scorecard</span>
+              <span>{uiText.printScorecard}</span>
             </button>
             <button
               type="button"
               onClick={resetStudentPortal}
-              className="flex-1 py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              className={`flex-1 py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer ${isUiUr ? 'font-urdu' : ''}`}
             >
               <LogOut className="w-4 h-4" />
-              <span>Return to Student Lobby</span>
+              <span>{uiText.returnToLobby}</span>
             </button>
           </div>
         </div>
       </div>
+
+      {showCertificateModal && (
+        <PassCertificateModal
+          result={activeResult}
+          onClose={() => setShowCertificateModal(false)}
+        />
+      )}
+      </>
     );
   }
 

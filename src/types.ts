@@ -153,3 +153,20 @@ export interface ToastMessage {
   msg: string;
   type: ToastType;
 }
+
+export interface ExamSession {
+  id?: string;
+  studentUid: string;
+  studentEmail?: string;
+  studentName?: string;
+  studentRollNo?: string;
+  studentClass?: string;
+  testId: string;
+  sessionId: string;
+  deviceInfo?: string;
+  active: boolean;
+  startedAt: number;
+  expiresAt: number;
+  updatedAt: number;
+}
+

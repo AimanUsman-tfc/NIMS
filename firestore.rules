@@ -137,7 +137,7 @@ service cloud.firestore {
 
     function isValidExamSession(data) {
       return data.keys().hasAll(['studentUid', 'testId', 'sessionId', 'active', 'startedAt', 'expiresAt', 'updatedAt']) &&
-        data.keys().hasOnly(['studentUid', 'studentEmail', 'studentRollNo', 'testId', 'sessionId', 'deviceInfo', 'active', 'startedAt', 'expiresAt', 'updatedAt']) &&
+        data.keys().hasOnly(['studentUid', 'studentEmail', 'studentName', 'studentRollNo', 'studentClass', 'testId', 'sessionId', 'deviceInfo', 'active', 'startedAt', 'expiresAt', 'updatedAt']) &&
         data.studentUid is string && data.studentUid == request.auth.uid &&
         data.testId is string && data.testId.size() >= 1 && data.testId.size() <= 64 &&
         data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
@@ -146,7 +146,9 @@ service cloud.firestore {
         data.expiresAt is number &&
         data.updatedAt is number &&
         (!('studentEmail' in data) || (data.studentEmail is string && data.studentEmail.size() <= 160)) &&
+        (!('studentName' in data) || (data.studentName is string && data.studentName.size() <= 120)) &&
         (!('studentRollNo' in data) || (data.studentRollNo is string && data.studentRollNo.size() <= 64)) &&
+        (!('studentClass' in data) || (data.studentClass is string && data.studentClass.size() <= 120)) &&
         (!('deviceInfo' in data) || (data.deviceInfo is string && data.deviceInfo.size() <= 160));
     }
 
@@ -243,7 +245,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (isAdmin() || resource.data.studentUid == request.auth.uid);
       allow create: if isSignedIn() && isValidId(resultId) && isValidExamResult(incoming());
       allow update: if false;
-      allow delete: if isPowerAdmin() && isValidId(resultId);
+      allow delete: if isValidId(resultId) && (isPowerAdmin() || (isFaculty() && existing().ownerUid == request.auth.uid));
     }
 
     // Collection: student_profiles (PII isolated to owner or admins)
@@ -372,7 +374,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(studentUid) && studentUid == request.auth.uid && isValidExamSession(incoming());
       allow update: if isSignedIn() && isValidId(studentUid) && studentUid == request.auth.uid && isValidExamSession(incoming()) &&
         incoming().studentUid == existing().studentUid;
-      allow delete: if isValidId(studentUid) && (isPowerAdmin() || (isSignedIn() && studentUid == request.auth.uid));
+      allow delete: if isValidId(studentUid) && (isAdmin() || (isSignedIn() && studentUid == request.auth.uid));
     }
   }
 }

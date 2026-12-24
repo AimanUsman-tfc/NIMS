@@ -57,9 +57,16 @@ import { StudentPortal } from './components/StudentPortal';
 import { TeacherPortal } from './components/TeacherPortal';
 import { AdminPortal } from './components/AdminPortal';
 import { getUiText, readSavedUiLang, saveUiLang, type UiLang } from './utils/i18n';
+import {
+  clearExamDraft,
+  loadExamDraft,
+  saveExamDraft,
+  type ExamDraftState
+} from './utils/examDraft';
 import type {
   AdminTab,
   ExamResult,
+  ExamSession,
   FacultyAdmin,
   FacultyInvite,
   LoggedInAdmin,
@@ -87,6 +94,8 @@ export default function App() {
   const [questions, setQuestions] = useState<Question[]>(INITIAL_QUESTIONS);
   const [testRooms, setTestRooms] = useState<TestRoom[]>(INITIAL_TEST_ROOMS);
   const [submissions, setSubmissions] = useState<ExamResult[]>([]);
+  const [examSessions, setExamSessions] = useState<ExamSession[]>([]);
+  const [pendingExamDraft, setPendingExamDraft] = useState<ExamDraftState | null>(null);
   const [studentProfiles, setStudentProfiles] = useState<Record<string, StudentProfile>>({});
   const [studentProfilesDocs, setStudentProfilesDocs] = useState<StudentProfile[]>([]);
   const [studentDirectoryDocs, setStudentDirectoryDocs] = useState<StudentProfile[]>([]);
@@ -549,6 +558,24 @@ export default function App() {
     let unsubFaculty: (() => void) | undefined;
     let unsubAllStudentProfiles: (() => void) | undefined;
     let unsubStudentDirectory: (() => void) | undefined;
+    let unsubExamSessions: (() => void) | undefined;
+
+    if (isFirebaseAdmin) {
+      unsubExamSessions = onSnapshot(
+        collection(db, 'exam_sessions'),
+        (snapshot) => {
+          const list = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ExamSession, 'id'>)
+          }));
+          list.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+          setExamSessions(list);
+        },
+        (err) => {
+          console.warn('exam_sessions listener warning:', err);
+        }
+      );
+    }
 
     if (isPowerFirebaseAdmin) {
       unsubPower = onSnapshot(
@@ -612,6 +639,7 @@ export default function App() {
       unsubFaculty?.();
       unsubAllStudentProfiles?.();
       unsubStudentDirectory?.();
+      unsubExamSessions?.();
     };
   }, [authReady, user, isFirebaseAdmin, isPowerFirebaseAdmin]);
 
@@ -719,6 +747,87 @@ export default function App() {
       );
     });
   }, [submissions, testRooms, loggedInAdmin, doesAdminOwnItem]);
+
+  const scopedExamSessions = useMemo(() => {
+    if (!loggedInAdmin || loggedInAdmin.role === 'power') return examSessions;
+    const myRoomIds = new Set(
+      testRooms
+        .filter((r) => doesAdminOwnItem(r, loggedInAdmin))
+        .map((r) => (r.testId || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+    return examSessions.filter((sess) => myRoomIds.has((sess.testId || '').trim().toUpperCase()));
+  }, [examSessions, testRooms, loggedInAdmin, doesAdminOwnItem]);
+
+  // Detect any unexpired crash-recovery draft for the current student
+  useEffect(() => {
+    if (!authReady) return;
+    if (studentStep === 'testing' || studentStep === 'result') return;
+    const uidKey = user?.uid || 'guest';
+    const found = loadExamDraft(uidKey);
+    if (found) {
+      const alreadySubmitted = submissions.some(
+        (sub) =>
+          (sub.testId || '').trim().toUpperCase() === (found.activeRoom.testId || '').trim().toUpperCase() &&
+          (sub.startedAt || 0) >= found.testStartTime - 5000
+      );
+      if (alreadySubmitted) {
+        clearExamDraft(uidKey);
+        setPendingExamDraft(null);
+      } else {
+        setPendingExamDraft(found);
+      }
+    } else {
+      setPendingExamDraft(null);
+    }
+  }, [authReady, user, studentStep, submissions]);
+
+  // Auto-save active exam progress locally for crash recovery
+  useEffect(() => {
+    if (viewMode !== 'student' || studentStep !== 'testing' || !activeRoom || testQuestions.length === 0 || !testStartTime) {
+      return;
+    }
+    const uidKey = user?.uid || 'guest';
+    const totalSec = Math.max(10, Number(activeRoom.durationMinutes || 5) * 60);
+    saveExamDraft({
+      version: 1,
+      userUid: uidKey,
+      studentEmail,
+      studentName,
+      studentRollNo,
+      studentClass,
+      activeRoom,
+      testQuestions,
+      userAnswers,
+      selectedOptionIdx,
+      currentQuestionIdx,
+      perQuestionSeconds,
+      testStartTime,
+      examEndsAt: testStartTime + totalSec * 1000,
+      tabWarnings,
+      violationLog: violationLogRef.current,
+      minorEventsCount: minorEventsRef.current,
+      fastAnswersCount: fastAnswersRef.current,
+      sessionId: currentSessionIdRef.current,
+      savedAt: Date.now()
+    });
+  }, [
+    viewMode,
+    studentStep,
+    user,
+    activeRoom,
+    testQuestions,
+    userAnswers,
+    selectedOptionIdx,
+    currentQuestionIdx,
+    perQuestionSeconds,
+    testStartTime,
+    tabWarnings,
+    studentEmail,
+    studentName,
+    studentRollNo,
+    studentClass
+  ]);
 
   useEffect(() => {
     if (scopedTopics.length > 0 && !scopedTopics.includes(newRoomTopic)) {
@@ -892,6 +1001,8 @@ export default function App() {
 
       isTestActiveRef.current = false;
       hadNativeFullscreenRef.current = false;
+      clearExamDraft(user?.uid || 'guest');
+      setPendingExamDraft(null);
       setShowCheatingModal(false);
       exitExamFullscreen();
       setActiveResult(resultRecord);
@@ -1739,7 +1850,9 @@ export default function App() {
           await setDoc(sessionRef, {
             studentUid: user.uid,
             studentEmail: emailKey,
+            ...(cleanName ? { studentName: cleanName.slice(0, 120) } : {}),
             studentRollNo: cleanRoll,
+            ...(resolvedStudentClass ? { studentClass: resolvedStudentClass.slice(0, 120) } : {}),
             testId: cleanTestId,
             sessionId: tabSessionId,
             deviceInfo: deviceSummary,
@@ -1843,6 +1956,8 @@ export default function App() {
     if (user) {
       deleteDoc(doc(db, 'exam_sessions', user.uid)).catch(() => {});
     }
+    clearExamDraft(user?.uid || 'guest');
+    setPendingExamDraft(null);
     setShowCheatingModal(false);
     exitExamFullscreen();
     setEnteredTestId('');
@@ -3275,6 +3390,105 @@ export default function App() {
     return true;
   };
 
+  const handleResumeExamDraft = () => {
+    if (!pendingExamDraft) return;
+    const remainingSec = Math.floor((pendingExamDraft.examEndsAt - Date.now()) / 1000);
+    if (remainingSec <= 1) {
+      clearExamDraft(pendingExamDraft.userUid);
+      setPendingExamDraft(null);
+      showToast('Your saved exam draft has expired.', 'warning');
+      return;
+    }
+
+    setStudentEmail(pendingExamDraft.studentEmail);
+    setStudentName(pendingExamDraft.studentName);
+    setStudentRollNo(pendingExamDraft.studentRollNo);
+    setStudentClass(pendingExamDraft.studentClass);
+    setActiveRoom(pendingExamDraft.activeRoom);
+    setTestQuestions(pendingExamDraft.testQuestions);
+    setUserAnswers(pendingExamDraft.userAnswers || []);
+    setSelectedOptionIdx(
+      pendingExamDraft.selectedOptionIdx !== null && pendingExamDraft.selectedOptionIdx !== undefined
+        ? pendingExamDraft.selectedOptionIdx
+        : null
+    );
+    setCurrentQuestionIdx(
+      Math.max(0, Math.min(pendingExamDraft.testQuestions.length - 1, pendingExamDraft.currentQuestionIdx || 0))
+    );
+    setPerQuestionSeconds(pendingExamDraft.perQuestionSeconds || 60);
+    setQuestionTimeLeft(pendingExamDraft.perQuestionSeconds || 60);
+    setTimeRemaining(remainingSec);
+    setTestStartTime(pendingExamDraft.testStartTime);
+    examStartedAtMsRef.current = pendingExamDraft.testStartTime;
+    lastViolationAtMsRef.current = 0;
+    violationLogRef.current = pendingExamDraft.violationLog || [];
+    minorEventsRef.current = pendingExamDraft.minorEventsCount || 0;
+    fastAnswersRef.current = pendingExamDraft.fastAnswersCount || 0;
+    currentSessionIdRef.current = pendingExamDraft.sessionId || getOrCreateTabSessionId();
+    currentDeviceInfoRef.current = getDeviceSummary();
+    setTabWarnings(pendingExamDraft.tabWarnings || 0);
+    warningsRef.current = pendingExamDraft.tabWarnings || 0;
+    questionEnteredAtRef.current = Date.now();
+    setActiveResult(null);
+    setPendingExamDraft(null);
+    enterExamFullscreen();
+    setStudentStep('testing');
+    showToast(`Resumed ${pendingExamDraft.activeRoom.testId} from your saved progress.`, 'success');
+  };
+
+  const handleDiscardExamDraft = () => {
+    clearExamDraft(user?.uid || 'guest');
+    setPendingExamDraft(null);
+    showToast('Saved exam draft discarded.', 'info');
+  };
+
+  const handleUnlockExamSession = async (studentUid: string, studentLabel: string) => {
+    if (user && isFirebaseAdmin) {
+      try {
+        await deleteDoc(doc(db, 'exam_sessions', studentUid));
+        setExamSessions((prev) => prev.filter((s) => (s.id || s.studentUid) !== studentUid));
+        showToast(`Unlocked active exam lock for ${studentLabel}.`, 'success');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `exam_sessions/${studentUid}`);
+      }
+    } else {
+      setExamSessions((prev) => prev.filter((s) => (s.id || s.studentUid) !== studentUid));
+      showToast(`Unlocked session for ${studentLabel}.`, 'info');
+    }
+  };
+
+  const handleResetStudentAttempt = async (result: ExamResult): Promise<boolean> => {
+    if (!result.id) return false;
+    if (loggedInAdmin && loggedInAdmin.role !== 'power' && !doesAdminOwnItem(result, loggedInAdmin)) {
+      showToast('You can only reset attempts for your own tests.', 'error');
+      return false;
+    }
+    if (user && isFirebaseAdmin) {
+      try {
+        await deleteDoc(doc(db, 'results', result.id));
+        setSubmissions((prev) => prev.filter((s) => s.id !== result.id));
+        if (selectedSubmissionModal?.id === result.id) {
+          setSelectedSubmissionModal(null);
+        }
+        showToast(
+          `Reset attempt for ${result.studentName} (${result.testId}). They can retake the exam now.`,
+          'success'
+        );
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `results/${result.id}`);
+        return false;
+      }
+    } else {
+      setSubmissions((prev) => prev.filter((s) => s.id !== result.id));
+      if (selectedSubmissionModal?.id === result.id) {
+        setSelectedSubmissionModal(null);
+      }
+      showToast(`Reset attempt for ${result.studentName}.`, 'info');
+      return true;
+    }
+  };
+
   const handleDeleteTestRoom = async (roomId: string) => {
     if (loggedInAdmin && loggedInAdmin.role !== 'power') {
       const targetRoom = testRooms.find((r) => r.id === roomId);
@@ -4020,6 +4234,10 @@ export default function App() {
             onEnterFullscreen={enterExamFullscreen}
             tabWarnings={tabWarnings}
             maxViolations={activeRoom?.maxViolations || MAX_EXAM_VIOLATIONS}
+            uiLang={uiLang}
+            pendingExamDraft={pendingExamDraft}
+            onResumeExamDraft={handleResumeExamDraft}
+            onDiscardExamDraft={handleDiscardExamDraft}
           />
         ) : viewMode === 'teacherLogin' || viewMode === 'teacherDashboard' ? (
           <TeacherPortal
@@ -4055,6 +4273,9 @@ export default function App() {
             setSelectedSubmissionModal={setSelectedSubmissionModal}
             scopedSubmissions={scopedSubmissions}
             filteredSubmissions={filteredSubmissions}
+            scopedExamSessions={scopedExamSessions}
+            handleUnlockExamSession={handleUnlockExamSession}
+            handleResetStudentAttempt={handleResetStudentAttempt}
             scopedTestRooms={scopedTestRooms}
             scopedQuestions={scopedQuestions}
             scopedTopics={scopedTopics}
@@ -4175,6 +4396,9 @@ export default function App() {
             setSelectedSubmissionModal={setSelectedSubmissionModal}
             scopedSubmissions={scopedSubmissions}
             filteredSubmissions={filteredSubmissions}
+            scopedExamSessions={scopedExamSessions}
+            handleUnlockExamSession={handleUnlockExamSession}
+            handleResetStudentAttempt={handleResetStudentAttempt}
             scopedTestRooms={scopedTestRooms}
             filteredTestRooms={filteredTestRooms}
             scopedQuestions={scopedQuestions}

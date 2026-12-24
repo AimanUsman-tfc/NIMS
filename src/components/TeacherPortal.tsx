@@ -24,7 +24,9 @@ import {
   XCircle,
   Printer,
   CopyCheck,
-  Check
+  Check,
+  Award,
+  RotateCcw
 } from 'lucide-react';
 import { formatTime, ParsedMcq } from '../utils/examHelpers';
 import { normalizeQuestionKey } from '../utils/pdfMcqParser';
@@ -35,9 +37,12 @@ import { ManualMcqForm } from './ManualMcqForm';
 import { MathText, isRtlText } from './MathText';
 import { PrintPaperModal } from './PrintPaperModal';
 import { ResultsAnalyticsPanel } from './ResultsAnalyticsPanel';
+import { LiveExamMonitorPanel } from './LiveExamMonitorPanel';
+import { PassCertificateModal } from './PassCertificateModal';
 import { EditTestRoomModal, type UpdateTestRoomPayload } from './EditTestRoomModal';
 import type {
   ExamResult,
+  ExamSession,
   LoggedInAdmin,
   Question,
   TeacherTab,
@@ -65,6 +70,9 @@ interface TeacherPortalProps {
   setSelectedSubmissionModal: (sub: ExamResult | null) => void;
   scopedSubmissions: ExamResult[];
   filteredSubmissions: ExamResult[];
+  scopedExamSessions: ExamSession[];
+  handleUnlockExamSession: (studentUid: string, studentLabel: string) => Promise<void>;
+  handleResetStudentAttempt: (result: ExamResult) => Promise<boolean>;
   scopedTestRooms: TestRoom[];
   scopedQuestions: Question[];
   scopedTopics: string[];
@@ -156,6 +164,9 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
     setSelectedSubmissionModal,
     scopedSubmissions,
     filteredSubmissions,
+    scopedExamSessions,
+    handleUnlockExamSession,
+    handleResetStudentAttempt,
     scopedTestRooms,
     scopedQuestions,
     scopedTopics,
@@ -232,6 +243,9 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
   const [cleaningDupTopic, setCleaningDupTopic] = useState<string | null>(null);
   const [printPaperTopic, setPrintPaperTopic] = useState<string | null>(null);
   const [editingRoom, setEditingRoom] = useState<TestRoom | null>(null);
+  const [certificateResult, setCertificateResult] = useState<ExamResult | null>(null);
+  const [confirmResetResultId, setConfirmResetResultId] = useState<string | null>(null);
+  const [resettingResultId, setResettingResultId] = useState<string | null>(null);
 
   const countTopicDuplicates = (topicQs: Question[]) => {
     const seen = new Set<string>();
@@ -525,6 +539,63 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                   </div>
                 </div>
 
+                {/* Actions: Pass Certificate & Reset Attempt */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    {selectedSubmissionModal.passed && (
+                      <button
+                        type="button"
+                        onClick={() => setCertificateResult(selectedSubmissionModal)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        <Award className="w-3.5 h-3.5" />
+                        <span>View Pass Certificate</span>
+                      </button>
+                    )}
+                  </div>
+                  <div>
+                    {selectedSubmissionModal.id &&
+                      (confirmResetResultId === selectedSubmissionModal.id ? (
+                        <div className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1">
+                          <span className="text-[11px] font-semibold text-rose-900">
+                            Allow retake?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={resettingResultId === selectedSubmissionModal.id}
+                            onClick={async () => {
+                              if (!selectedSubmissionModal.id) return;
+                              setResettingResultId(selectedSubmissionModal.id);
+                              const ok = await handleResetStudentAttempt(selectedSubmissionModal);
+                              setResettingResultId(null);
+                              setConfirmResetResultId(null);
+                              if (ok) setSelectedSubmissionModal(null);
+                            }}
+                            className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                          >
+                            {resettingResultId === selectedSubmissionModal.id ? '...' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmResetResultId(null)}
+                            className="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetResultId(selectedSubmissionModal.id || null)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Reset Attempt</span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+
                 {/* Exam Integrity & Device Proctoring Report */}
                 {(() => {
                   const status =
@@ -773,6 +844,10 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
             {/* TAB 1: MY RESULTS */}
             {teacherTab === 'results' && (
               <div className="space-y-5">
+                <LiveExamMonitorPanel
+                  sessions={scopedExamSessions}
+                  onUnlockSession={handleUnlockExamSession}
+                />
                 <ResultsAnalyticsPanel submissions={scopedSubmissions} />
                 <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1652,6 +1727,13 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
             availableTopics={scopedTopics}
             onClose={() => setEditingRoom(null)}
             onSave={handleUpdateTestRoom}
+          />
+        )}
+
+        {certificateResult && (
+          <PassCertificateModal
+            result={certificateResult}
+            onClose={() => setCertificateResult(null)}
           />
         )}
       </div>

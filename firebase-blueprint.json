@@ -166,7 +166,9 @@
       "properties": {
         "studentUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "studentEmail": { "type": "string", "maxLength": 160 },
+        "studentName": { "type": "string", "maxLength": 120 },
         "studentRollNo": { "type": "string", "maxLength": 64 },
+        "studentClass": { "type": "string", "maxLength": 120 },
         "testId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "deviceInfo": { "type": "string", "maxLength": 160 },
