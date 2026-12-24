@@ -26,10 +26,302 @@ export interface PdfMcqParseResult {
  */
 export function normalizeQuestionKey(text: string): string {
   return text
+    .normalize('NFKC')
     .toLowerCase()
     .replace(/^\s*(?:q(?:uestion)?\.?\s*)?\d{1,3}\s*[\.\)\:\-]\s*/i, '')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[\.\-]\s*\d{1,3}\s*$/u, '')
+    .replace(/[^\p{L}\p{N}\u0600-\u06FF+\-×÷=^√≤≥≠±∫∑π\/]+/gu, ' ')
     .trim();
+}
+
+export type OcrMode = 'auto' | 'urdu' | 'math';
+export type OcrLanguage = 'eng' | 'urd' | 'ara';
+
+const ARABIC_URDU_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const COMPLEX_MATH_REGEX = /[∑∫∮√∛∜≤≥≠≈≡±∓×÷∞∂∇∈∉⊂⊆∪∩∀∃⇒⇔→←αβγδεθλμνπρστφψωΔΣΠΩ∫²³¹⁰⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]/;
+
+/**
+ * Converts Urdu/Persian (۰-۹) and Arabic-Indic (٠-٩) digits to ASCII (0-9).
+ */
+function toAsciiDigits(s: string): string {
+  return s
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+}
+
+/**
+ * Checks whether extracted Urdu/Arabic text appears to be stored in visual
+ * (character-reversed) order by PDF generators such as Crystal Reports/RDLC.
+ */
+function looksLikeVisualReversedUrdu(text: string): boolean {
+  const reversedMarkers = [
+    'ےن', 'ےک', 'ںیم', 'ےہ', 'اکی', 'اپس', 'اورپ', 'ےھچیپ',
+    'درتس', 'ہنکمم', 'العتم', 'ہتکس', 'واونی', 'وقنیس', 'دناہیئ',
+    'امں', 'اےنپ', 'ولھکےن', 'رخدیے', 'اگلںیئ', 'وجاابت', 'وکن', 'اکمن',
+    'وہیت', 'اامعتسل', 'اچر', 'دارئہ', 'یئگ', 'ےچب'
+  ];
+  let hits = 0;
+  for (const w of reversedMarkers) {
+    if (text.includes(w)) hits++;
+  }
+  return hits >= 3;
+}
+
+/**
+ * Merges split PDF option marker tokens such as ["(", "A", ")"] or ["(", "ب", ")"]
+ * into a single positioned item "(A)" so layout extractors detect them reliably.
+ */
+function mergeSplitOptionMarkers(items: PositionedItem[]): PositionedItem[] {
+  const rows = groupItemsIntoRows(items, 3.0);
+  const out: PositionedItem[] = [];
+  const labelRe = /^(?:[A-Da-d]|الف|ا|أ|ب|ج|د)$/;
+
+  for (const row of rows) {
+    row.sort((a, b) => a.x - b.x);
+    let i = 0;
+    while (i < row.length) {
+      const a = row[i];
+      const b = row[i + 1];
+      const c = row[i + 2];
+      if (
+        a && b && c &&
+        a.str.trim() === '(' &&
+        labelRe.test(b.str.trim()) &&
+        c.str.trim() === ')' &&
+        b.x - a.endX < 14 &&
+        c.x - b.endX < 14
+      ) {
+        const lbl = b.str.trim();
+        out.push({
+          str: `(${/[A-Za-z]/.test(lbl) ? lbl.toUpperCase() : lbl})`,
+          x: a.x,
+          y: a.y,
+          width: c.endX - a.x,
+          height: Math.max(a.height, b.height, c.height),
+          endX: c.endX
+        });
+        i += 3;
+        continue;
+      }
+      // Also handle ["(A", ")"] or ["(", "A)"]
+      if (
+        a && b &&
+        a.str.trim() === '(' &&
+        /^(?:[A-Da-d]|الف|ا|أ|ب|ج|د)\)$/.test(b.str.trim()) &&
+        b.x - a.endX < 14
+      ) {
+        const lbl = b.str.trim().slice(0, -1);
+        out.push({
+          str: `(${/[A-Za-z]/.test(lbl) ? lbl.toUpperCase() : lbl})`,
+          x: a.x,
+          y: a.y,
+          width: b.endX - a.x,
+          height: Math.max(a.height, b.height),
+          endX: b.endX
+        });
+        i += 2;
+        continue;
+      }
+      out.push(a);
+      i++;
+    }
+  }
+  return out;
+}
+
+/**
+ * Joins an RTL row (Urdu/Arabic) from right to left while keeping LTR ASCII/numbers intact.
+ */
+function joinRtlRowItems(row: PositionedItem[]): string {
+  const sorted = [...row].sort((a, b) => b.x - a.x);
+  return sorted
+    .map((it) => it.str.normalize('NFKC').trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function joinRtlColumnItems(items: PositionedItem[]): string {
+  if (items.length === 0) return '';
+  const rows = groupItemsIntoRows(items, 5.5);
+  return rows
+    .map((r) => joinRtlRowItems(r))
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Extracts Urdu/Arabic RTL MCQ pages where question numbers sit on the RIGHT margin
+ * (e.g. ".1", "1.", "۱.") and options (A)-(D) run RIGHT-TO-LEFT on the left side
+ * (either 4-column horizontal, 2x2 grid, or stacked vertical).
+ */
+function extractRtlPageMcqsLayoutAware(
+  rawItems: PositionedItem[],
+  pageWidth: number
+): string | null {
+  const merged = mergeSplitOptionMarkers(rawItems);
+  const rawRows = groupItemsIntoRows(merged, 3.5);
+  const keptItems: PositionedItem[] = [];
+  for (const row of rawRows) {
+    const lineText = joinRowItems(row, 16);
+    if (isHeaderFooterFurniture(lineText)) continue;
+    keptItems.push(...row);
+  }
+
+  // Locate right-margin question anchors (e.g. ".1", "1.", ".32", "۱.")
+  const rightMarginMin = pageWidth * 0.78;
+  const contentRows = groupItemsIntoRows(keptItems, 4.5);
+  const qAnchors: { num: number; y: number; x: number }[] = [];
+
+  for (const row of contentRows) {
+    const sorted = [...row].sort((a, b) => b.x - a.x);
+    const rightmost = sorted[0];
+    if (!rightmost || rightmost.x < rightMarginMin) continue;
+
+    // Combine rightmost 1–2 tokens in case number and dot are separated (e.g. "1" and ".")
+    const firstTok = toAsciiDigits(rightmost.str.trim());
+    const secondTok = sorted[1] ? toAsciiDigits(sorted[1].str.trim()) : '';
+    let num: number | null = null;
+    const m1 = firstTok.match(/^(?:\.(\d{1,3})|(\d{1,3})[\.\)\:\-]|(\d{1,3}))$/);
+    if (m1) {
+      if (m1[1] || m1[2]) {
+        num = Number(m1[1] || m1[2]);
+      } else if (m1[3] && (secondTok === '.' || secondTok === '۔' || secondTok === ')' || secondTok === '-')) {
+        num = Number(m1[3]);
+      }
+    }
+    if (num === null || num < 1 || num > 500) continue;
+
+    // Skip section instructions like "(1 x 50 = 50)" or header "سوال نمبر 1"
+    const rowPreview = joinRowItems(row, 12);
+    if (/\(\s*\d+\s*x\s*\d+/i.test(rowPreview)) continue;
+    if (num === 1 && /نمبر|ربمن/.test(rowPreview) && /سوال|وسال/.test(rowPreview)) continue;
+    // Skip duplicate Y anchor
+    if (qAnchors.length > 0 && Math.abs(qAnchors[qAnchors.length - 1].y - rightmost.y) <= 5) continue;
+
+    qAnchors.push({ num, y: rightmost.y, x: rightmost.x });
+  }
+
+  if (qAnchors.length < 2) return null;
+
+  const formattedBlocks: string[] = [];
+  const labelMapRtl: Record<string, 'A' | 'B' | 'C' | 'D'> = {
+    A: 'A', B: 'B', C: 'C', D: 'D',
+    الف: 'A', ا: 'A', أ: 'A', ب: 'B', ج: 'C', د: 'D'
+  };
+
+  for (let i = 0; i < qAnchors.length; i++) {
+    const anchor = qAnchors[i];
+    const topY = anchor.y + 7;
+    const bottomY = i + 1 < qAnchors.length ? qAnchors[i + 1].y + 7 : -Infinity;
+    const sliceItems = keptItems.filter((it) => it.y <= topY && it.y > bottomY);
+    if (sliceItems.length === 0) continue;
+
+    // Find option markers inside the slice
+    const cands: Record<'A' | 'B' | 'C' | 'D', OptionMarker[]> = { A: [], B: [], C: [], D: [] };
+    for (const it of sliceItems) {
+      const m = it.str.trim().match(/^\(\s*([A-Da-d]|الف|ا|أ|ب|ج|د)\s*\)$/);
+      if (!m) continue;
+      const rawL = /[A-Za-z]/.test(m[1]) ? m[1].toUpperCase() : m[1];
+      const lbl = labelMapRtl[rawL];
+      if (!lbl) continue;
+      cands[lbl].push({ label: lbl, x: it.x, y: it.y, endX: it.endX, item: it, rawPrefixLen: it.str.length });
+    }
+
+    if (!cands.A.length || !cands.B.length || !cands.C.length || !cands.D.length) continue;
+
+    const mA = cands.A[0];
+    const mB = cands.B[0];
+    const mC = cands.C[0];
+    const mD = cands.D[0];
+
+    const ys = [mA.y, mB.y, mC.y, mD.y];
+    const ySpread = Math.max(...ys) - Math.min(...ys);
+    const isFourColRtl = ySpread <= 20 && mA.x > mB.x + 15 && mB.x > mC.x + 15 && mC.x > mD.x + 15;
+    const isTwoByTwoRtl =
+      !isFourColRtl &&
+      Math.abs(mA.y - mB.y) <= 18 &&
+      Math.abs(mC.y - mD.y) <= 18 &&
+      Math.min(mA.y, mB.y) > Math.max(mC.y, mD.y) + 6 &&
+      mA.x > mB.x + 20 &&
+      mC.x > mD.x + 20;
+
+    const optBandRightX = Math.max(mA.endX, mB.endX, mC.endX, mD.endX) + 4;
+    const optBandTopY = Math.max(...ys) + 6;
+    const isSideBySide = sliceItems.some((it) => it.x > optBandRightX + 10 && it.y <= optBandTopY);
+
+    const markerSet = new Set<PositionedItem>([mA.item, mB.item, mC.item, mD.item]);
+    let stemItems: PositionedItem[];
+    let optItems: PositionedItem[];
+
+    if (isSideBySide) {
+      stemItems = sliceItems.filter((it) => it.x > optBandRightX && !markerSet.has(it));
+      optItems = sliceItems.filter((it) => it.x <= optBandRightX && !markerSet.has(it));
+    } else {
+      stemItems = sliceItems.filter((it) => it.y > optBandTopY && !markerSet.has(it));
+      optItems = sliceItems.filter((it) => it.y <= optBandTopY && !markerSet.has(it));
+    }
+
+    // Remove the question number anchor item itself from the stem
+    stemItems = stemItems.filter((it) => {
+      const tok = toAsciiDigits(it.str.trim());
+      if (it.x >= anchor.x - 16 && /^\.?\d{1,3}[\.\)\:\-]?$/.test(tok)) return false;
+      if (it.x >= anchor.x - 18 && (tok === '.' || tok === '۔')) return false;
+      return true;
+    });
+
+    const optBuckets: PositionedItem[][] = [[], [], [], []];
+    if (isFourColRtl) {
+      // RTL horizontal: D leftmost -> C -> B -> A rightmost (option text sits to the LEFT of its marker)
+      for (const it of optItems) {
+        const cx = (it.x + it.endX) / 2;
+        if (cx > mB.endX - 1 && cx < mA.x + 1) optBuckets[0].push(it);
+        else if (cx > mC.endX - 1 && cx < mB.x + 1) optBuckets[1].push(it);
+        else if (cx > mD.endX - 1 && cx < mC.x + 1) optBuckets[2].push(it);
+        else if (cx < mD.x + 1) optBuckets[3].push(it);
+      }
+    } else if (isTwoByTwoRtl) {
+      const splitY = Math.max(mC.y, mD.y) + 5.5;
+      for (const it of optItems) {
+        const cx = (it.x + it.endX) / 2;
+        if (it.y >= splitY) {
+          if (cx > mB.endX - 1 && cx < mA.x + 1) optBuckets[0].push(it);
+          else if (cx < mB.x + 1) optBuckets[1].push(it);
+        } else {
+          if (cx > mD.endX - 1 && cx < mC.x + 1) optBuckets[2].push(it);
+          else if (cx < mD.x + 1) optBuckets[3].push(it);
+        }
+      }
+    } else {
+      for (const it of optItems) {
+        if (it.y > (mA.y + mB.y) / 2) optBuckets[0].push(it);
+        else if (it.y > (mB.y + mC.y) / 2) optBuckets[1].push(it);
+        else if (it.y > (mC.y + mD.y) / 2) optBuckets[2].push(it);
+        else optBuckets[3].push(it);
+      }
+    }
+
+    const stemText = joinRtlColumnItems(stemItems);
+    const optTexts = optBuckets.map((b) => joinRtlColumnItems(b));
+    if (stemText.length >= 1 && optTexts.every((t) => t.length > 0)) {
+      formattedBlocks.push(
+        [
+          `${anchor.num}. ${stemText}`,
+          `A) ${optTexts[0]}`,
+          `B) ${optTexts[1]}`,
+          `C) ${optTexts[2]}`,
+          `D) ${optTexts[3]}`
+        ].join('\n')
+      );
+    }
+  }
+
+  return formattedBlocks.length >= Math.max(2, Math.floor(qAnchors.length * 0.45))
+    ? formattedBlocks.join('\n\n')
+    : null;
 }
 
 interface PositionedItem {
@@ -556,10 +848,17 @@ function splitTwoColumnPageItems(
  * MCQ detection first, falling back to clean visual row grouping.
  */
 function extractColumnItemsToText(items: PositionedItem[], columnWidth: number): string {
-  const structuredPage = extractPageMcqsLayoutAware(items, columnWidth);
+  const mergedItems = mergeSplitOptionMarkers(items);
+  const allText = mergedItems.map((it) => it.str).join(' ');
+  if (ARABIC_URDU_REGEX.test(allText)) {
+    const rtlStructured = extractRtlPageMcqsLayoutAware(mergedItems, columnWidth);
+    if (rtlStructured) return rtlStructured;
+  }
+
+  const structuredPage = extractPageMcqsLayoutAware(mergedItems, columnWidth);
   if (structuredPage) return structuredPage;
 
-  const rows = groupItemsIntoRows(items, 3.5);
+  const rows = groupItemsIntoRows(mergedItems, 3.5);
   const lines = rows
     .map((row) => joinRowItems(row, 16))
     .filter((line) => line && !isHeaderFooterFurniture(line));
@@ -568,14 +867,18 @@ function extractColumnItemsToText(items: PositionedItem[], columnWidth: number):
 
 /**
  * Extracts text from a PDF File in the browser, preserving 1-column, 2-column booklet,
- * and 2x2/4-column option layouts, filtering rotated watermarks and page footers,
- * and identifying any scanned/image-only pages for hybrid per-page OCR.
+ * RTL Urdu/Arabic side-by-side tables, and 2x2/4-column option layouts, while detecting
+ * scanned pages, Urdu/Arabic script, visual-reversed Urdu fonts, and complex Math equations.
  */
 export async function extractTextFromPdf(file: File): Promise<{
   text: string;
   pageCount: number;
   pageTexts: string[];
   scannedPageNumbers: number[];
+  hasRtlScript: boolean;
+  hasVisualReversedUrdu: boolean;
+  hasComplexMath: boolean;
+  detectedLanguage: OcrLanguage;
 }> {
   const arrayBuffer = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
@@ -583,6 +886,8 @@ export async function extractTextFromPdf(file: File): Promise<{
 
   const pageTexts: string[] = [];
   const scannedPageNumbers: number[] = [];
+  let hasRtlScript = false;
+  let hasComplexMath = false;
 
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum);
@@ -601,6 +906,9 @@ export async function extractTextFromPdf(file: File): Promise<{
       const skewX = Number(transform[2]) || 0;
       if (Math.abs(skewY) > 0.25 || Math.abs(skewX) > 0.25) continue;
 
+      if (ARABIC_URDU_REGEX.test(str)) hasRtlScript = true;
+      if (COMPLEX_MATH_REGEX.test(str)) hasComplexMath = true;
+
       const x = Number(transform[4]) || 0;
       const y = Number(transform[5]) || 0;
       const width = Number(raw.width) || str.length * 4;
@@ -615,8 +923,8 @@ export async function extractTextFromPdf(file: File): Promise<{
       });
     }
 
-    // Check for 2-column booklet layout first (reads full left column, then right column)
-    const twoCols = splitTwoColumnPageItems(items, pageWidth);
+    // Check for 2-column booklet layout first (skip 2-col split on RTL side-by-side tables)
+    const twoCols = hasRtlScript ? null : splitTwoColumnPageItems(items, pageWidth);
     let pageResultText = '';
     if (twoCols) {
       const [leftItems, rightItems] = twoCols;
@@ -639,11 +947,23 @@ export async function extractTextFromPdf(file: File): Promise<{
     }
   }
 
+  const combinedText = pageTexts.filter(Boolean).join('\n\n');
+  const hasVisualReversedUrdu = hasRtlScript && looksLikeVisualReversedUrdu(combinedText);
+  const detectedLanguage: OcrLanguage = hasRtlScript
+    ? /[ٹڈڑںےگچپژ]/.test(combinedText)
+      ? 'urd'
+      : 'ara'
+    : 'eng';
+
   return {
-    text: pageTexts.filter(Boolean).join('\n\n'),
+    text: combinedText,
     pageCount: pdf.numPages,
     pageTexts,
-    scannedPageNumbers
+    scannedPageNumbers,
+    hasRtlScript,
+    hasVisualReversedUrdu,
+    hasComplexMath,
+    detectedLanguage
   };
 }
 
@@ -1110,8 +1430,14 @@ export function parsePdfMcqsWithAnswerKey(rawText: string): PdfMcqParseResult {
         (o || '').replace(/\s+/g, ' ').trim().slice(0, 400)
       );
 
-      if (qText.length >= 3 && cleanOpts.every((o) => o.length > 0)) {
-        const dedupeKey = normalizeQuestionKey(qText);
+      const minStemLen = ARABIC_URDU_REGEX.test(qText) || COMPLEX_MATH_REGEX.test(qText) ? 2 : 3;
+      if (qText.length >= minStemLen && cleanOpts.every((o) => o.length > 0)) {
+        // Include options fingerprint so distinct questions sharing a short stem
+        // (e.g. Urdu "کرنا:", "ڈالنا:", or Math "Evaluate:", "Solve:") are NOT dropped as duplicates
+        const stemKey = normalizeQuestionKey(qText);
+        const dedupeKey = stemKey
+          ? `${stemKey}||${cleanOpts.map((o) => normalizeQuestionKey(o) || o.trim().toLowerCase()).join('|')}`
+          : '';
         if (dedupeKey && seenQuestionKeys.has(dedupeKey)) {
           duplicateInPdfCount++;
         } else {
@@ -1449,13 +1775,14 @@ function buildOcrParseResult(
 }
 
 async function postOcrBatch(
-  images: OcrImageItem[]
+  images: OcrImageItem[],
+  mode: OcrMode = 'auto'
 ): Promise<{ status: number; payload: OcrApiResponse; backendUnavailable: boolean }> {
   try {
     const res = await fetch('/api/ocr-mcqs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ images })
+      body: JSON.stringify({ images, mode })
     });
 
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
@@ -2161,11 +2488,22 @@ function extractPageMcqsOcrAware(
 async function ocrImagesToRawPages(
   images: OcrImageItem[],
   onProgress?: (status: string) => void,
-  options?: { treatAsAnswerKey?: boolean }
+  options?: { treatAsAnswerKey?: boolean; language?: OcrLanguage }
 ): Promise<string[]> {
   onProgress?.('Loading local browser OCR engine...');
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker('eng');
+  const requestedLang =
+    options?.language === 'urd'
+      ? 'urd+eng'
+      : options?.language === 'ara'
+      ? 'ara+eng'
+      : 'eng';
+  let worker;
+  try {
+    worker = await createWorker(requestedLang);
+  } catch {
+    worker = await createWorker('eng');
+  }
 
   const pagesText: string[] = [];
   try {
@@ -2260,9 +2598,10 @@ async function ocrImagesToRawPages(
 
 async function ocrImagesWithTesseract(
   images: OcrImageItem[],
-  onProgress?: (status: string) => void
+  onProgress?: (status: string) => void,
+  options?: { language?: OcrLanguage }
 ): Promise<{ result: PdfMcqParseResult; rawPreviewText: string }> {
-  const pagesText = await ocrImagesToRawPages(images, onProgress);
+  const pagesText = await ocrImagesToRawPages(images, onProgress, options);
   const combinedText = pagesText.join('\n\n').trim();
   const result = parsePdfMcqsWithAnswerKey(combinedText);
   return { result, rawPreviewText: combinedText };
@@ -2275,7 +2614,8 @@ async function ocrImagesWithTesseract(
 export async function ocrSelectedPdfPages(
   file: File,
   pageNumbers: number[],
-  onProgress?: (status: string) => void
+  onProgress?: (status: string) => void,
+  options?: { mode?: OcrMode; language?: OcrLanguage }
 ): Promise<{ pageTextByNumber: Record<number, string>; ocrEngine: 'cloud' | 'local' }> {
   const cleanPageNums = Array.from(new Set(pageNumbers)).sort((a, b) => a - b);
   if (cleanPageNums.length === 0) {
@@ -2306,7 +2646,7 @@ export async function ocrSelectedPdfPages(
         .map((b) => b.pageNumber)
         .join(', ')} with OCR...`
     );
-    const { status, payload, backendUnavailable } = await postOcrBatch(batch);
+    const { status, payload, backendUnavailable } = await postOcrBatch(batch, options?.mode ?? 'auto');
     if (backendUnavailable && i === 0) {
       useLocal = true;
       break;
@@ -2320,7 +2660,9 @@ export async function ocrSelectedPdfPages(
 
   const pageTextByNumber: Record<number, string> = {};
   if (useLocal) {
-    const rawPages = await ocrImagesToRawPages(images, onProgress);
+    const rawPages = await ocrImagesToRawPages(images, onProgress, {
+      language: options?.language
+    });
     images.forEach((img, idx) => {
       if (img.pageNumber) {
         pageTextByNumber[img.pageNumber] = rawPages[idx] || '';
@@ -2337,20 +2679,24 @@ export async function ocrSelectedPdfPages(
 }
 
 /**
- * Runs batched OCR on a scanned / image-only PDF by rendering pages to JPEG images
- * and sending 2 pages at a time to /api/ocr-mcqs. Automatically falls back to
- * real browser-side Tesseract.js OCR if the server OCR endpoint is unavailable or unconfigured.
+ * Runs batched OCR on a scanned / image-only / Urdu / Arabic / Math PDF by rendering
+ * pages to high-res JPEG images and sending 2 pages at a time to /api/ocr-mcqs.
+ * Automatically falls back to browser-side Tesseract.js OCR if the server endpoint is unavailable.
  */
 export async function ocrScannedPdfMcqs(
   file: File,
-  onProgress?: (status: string) => void
+  onProgress?: (status: string) => void,
+  options?: { mode?: OcrMode; language?: OcrLanguage }
 ): Promise<{
   result: PdfMcqParseResult;
   pageCount: number;
   rawPreviewText: string;
   ocrEngine: 'cloud' | 'local';
 }> {
-  onProgress?.('Scanned PDF detected — rendering pages for OCR...');
+  const mode: OcrMode = options?.mode ?? 'auto';
+  const modeLabel =
+    mode === 'urdu' ? 'Urdu/Arabic PDF' : mode === 'math' ? 'Math PDF' : 'Scanned PDF';
+  onProgress?.(`${modeLabel} — rendering pages for OCR...`);
   const { images, pageCount } = await renderPdfPagesToImages(file, {
     maxWidth: 2200,
     quality: 0.88,
@@ -2370,10 +2716,11 @@ export async function ocrScannedPdfMcqs(
     const label = startPage === endPage ? `page ${startPage}` : `pages ${startPage}–${endPage}`;
     onProgress?.(`Scanning ${label} of ${pageCount} with OCR...`);
 
-    const { status, payload, backendUnavailable } = await postOcrBatch(batch);
+    const { status, payload, backendUnavailable } = await postOcrBatch(batch, mode);
     if (backendUnavailable && i === 0) {
-      // Server OCR endpoint is missing (404/static host) or unconfigured (503) — run real client-side Tesseract.js OCR
-      const localOut = await ocrImagesWithTesseract(images, onProgress);
+      const localOut = await ocrImagesWithTesseract(images, onProgress, {
+        language: options?.language ?? (mode === 'urdu' ? 'urd' : 'eng')
+      });
       return { ...localOut, pageCount, ocrEngine: 'local' };
     }
     if (status < 200 || status >= 300) {
@@ -2415,13 +2762,15 @@ function fileToBase64Image(file: File): Promise<OcrImageItem> {
  */
 export async function ocrImageFilesMcqs(
   files: File[],
-  onProgress?: (status: string) => void
+  onProgress?: (status: string) => void,
+  options?: { mode?: OcrMode; language?: OcrLanguage }
 ): Promise<{
   result: PdfMcqParseResult;
   pageCount: number;
   rawPreviewText: string;
   ocrEngine: 'cloud' | 'local';
 }> {
+  const mode: OcrMode = options?.mode ?? 'auto';
   const images: OcrImageItem[] = [];
   for (let i = 0; i < files.length; i++) {
     onProgress?.(`Preparing image ${i + 1} of ${files.length}...`);
@@ -2441,9 +2790,11 @@ export async function ocrImageFilesMcqs(
     const label = startIdx === endIdx ? `image ${startIdx}` : `images ${startIdx}–${endIdx}`;
     onProgress?.(`Scanning ${label} of ${images.length} with OCR...`);
 
-    const { status, payload, backendUnavailable } = await postOcrBatch(batch);
+    const { status, payload, backendUnavailable } = await postOcrBatch(batch, mode);
     if (backendUnavailable && i === 0) {
-      const localOut = await ocrImagesWithTesseract(images, onProgress);
+      const localOut = await ocrImagesWithTesseract(images, onProgress, {
+        language: options?.language ?? (mode === 'urdu' ? 'urd' : 'eng')
+      });
       return { ...localOut, pageCount: images.length, ocrEngine: 'local' };
     }
     if (status < 200 || status >= 300) {

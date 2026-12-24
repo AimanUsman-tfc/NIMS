@@ -22,6 +22,7 @@ import {
   Search
 } from 'lucide-react';
 import { formatTime } from '../utils/examHelpers';
+import { MathText } from './MathText';
 import { doesRoomMatchStudentClass } from '../utils/antiCheat';
 import type {
   ExamResult,
@@ -1181,7 +1182,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 Question {currentQuestionIdx + 1}
               </p>
               <h3 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug">
-                {currentQ.question}
+                <MathText text={currentQ.question} />
               </h3>
             </div>
 
@@ -1211,7 +1212,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     >
                       {optionLetters[idx]}
                     </span>
-                    <span className="font-medium text-sm sm:text-base">{optionText}</span>
+                    <MathText text={optionText} className="font-medium text-sm sm:text-base flex-1 min-w-0" />
                   </motion.button>
                 );
               })}

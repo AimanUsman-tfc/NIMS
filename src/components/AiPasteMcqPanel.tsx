@@ -19,6 +19,7 @@ import {
   parsePdfMcqsWithAnswerKey,
   type ParsedPdfQuestion
 } from '../utils/pdfMcqParser';
+import { MathText } from './MathText';
 
 interface AiPasteMcqPanelProps {
   value: string;
@@ -64,10 +65,11 @@ function smartParsePastedText(raw: string): {
   const pdfResult = parsePdfMcqsWithAnswerKey(raw);
   const aiResult = parseAiMcqText(raw);
 
-  // Prefer parsePdfMcqsWithAnswerKey when it captured >= questions (it also handles Answer Key at the end)
+  // Prefer parsePdfMcqsWithAnswerKey ONLY when it captured >= as many valid questions
+  // (so unnumbered ChatGPT/Gemini lists are NEVER dropped in favor of a smaller numbered match)
   const usePdfResult =
     pdfResult.questions.length > 0 &&
-    (pdfResult.questions.length >= aiResult.length || pdfResult.answerKeyFound);
+    pdfResult.questions.length >= aiResult.length;
 
   if (usePdfResult) {
     return {
@@ -85,7 +87,10 @@ function smartParsePastedText(raw: string): {
   let dupCount = 0;
 
   aiResult.forEach((item, idx) => {
-    const key = normalizeQuestionKey(item.question);
+    const stemKey = normalizeQuestionKey(item.question);
+    const key = stemKey
+      ? `${stemKey}||${item.options.map((o) => normalizeQuestionKey(o) || o.trim().toLowerCase()).join('|')}`
+      : '';
     if (key && seen.has(key)) {
       dupCount++;
       return;
@@ -467,11 +472,11 @@ export const AiPasteMcqPanel: React.FC<AiPasteMcqPanelProps> = ({
             {visibleQuestions.map(({ q, originalIndex: qIdx }) => (
               <div key={`${q.questionNumber}-${qIdx}`} className="p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-xs font-semibold text-slate-900 leading-snug">
+                  <p className="text-xs font-semibold text-slate-900 leading-snug flex-1 min-w-0">
                     <span className="font-mono text-indigo-700 mr-1">
                       Q{q.questionNumber}.
                     </span>
-                    {q.question}
+                    <MathText text={q.question} />
                   </p>
                   <button
                     type="button"
@@ -500,7 +505,7 @@ export const AiPasteMcqPanel: React.FC<AiPasteMcqPanelProps> = ({
                         <span className="font-mono font-bold shrink-0">
                           {OPTION_LETTERS[optIdx]}:
                         </span>
-                        <span className="leading-snug">{opt}</span>
+                        <MathText text={opt} className="leading-snug flex-1 min-w-0" />
                       </button>
                     );
                   })}

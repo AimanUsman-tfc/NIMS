@@ -37,12 +37,19 @@ export async function sha256Hex(value: string): Promise<string> {
 export function parseAiMcqText(rawText: string): ParsedMcq[] {
   if (!rawText || !rawText.trim()) return [];
 
-  const cleanedRaw = rawText
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/[\u00A0\u2007\u202F\u200B\uFEFF]/g, ' ')
-    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2212]/g, '-')
-    .replace(/```[a-z]*\n?/gi, '');
+  const toAsciiDigits = (s: string) =>
+    s
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+
+  const cleanedRaw = toAsciiDigits(
+    rawText
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .replace(/[\u00A0\u2007\u202F\u200B\uFEFF]/g, ' ')
+      .replace(/[\u2010\u2011\u2012\u2013\u2014\u2212]/g, '-')
+      .replace(/```[a-z]*\n?/gi, '')
+  );
 
   const lines = cleanedRaw
     .split('\n')
@@ -61,7 +68,13 @@ export function parseAiMcqText(rawText: string): ParsedMcq[] {
     '1': 0,
     '2': 1,
     '3': 2,
-    '4': 3
+    '4': 3,
+    الف: 0,
+    ا: 0,
+    أ: 0,
+    ب: 1,
+    ج: 2,
+    د: 3
   };
 
   const romanToLetter: Record<string, 'A' | 'B' | 'C' | 'D'> = {
@@ -75,6 +88,8 @@ export function parseAiMcqText(rawText: string): ParsedMcq[] {
     s.replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
 
   const extractAnsIndex = (raw: string): number | null => {
+    const cleaned = raw.replace(/[\(\)\[\]\.\:\-\s]/g, '');
+    if (labelMap[cleaned] !== undefined) return labelMap[cleaned];
     const token = raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
     if (labelMap[token] !== undefined) return labelMap[token];
     if (token.startsWith('OPTION') && labelMap[token.slice(6)] !== undefined) {
@@ -86,16 +101,19 @@ export function parseAiMcqText(rawText: string): ParsedMcq[] {
   const extractInlineOpts = (line: string): { idx: number; text: string }[] => {
     const stripped = line.replace(/^(?:[-*•]\s*)/, '').replace(/\*\*/g, '');
     const regex =
-      /(?:^|\s{2,}|\s+(?=[\(\[](?:[A-Da-d]|iii|ii|iv|i)[\)\]]|[A-Da-d][\)\.\:\]]\s))[\(\[]?(iii|ii|iv|i|[A-Da-d])[\)\.\:\]]\s*/gi;
+      /(?:^|\s{2,}|\s+(?=[\(\[](?:[A-Da-d]|iii|ii|iv|i|الف|ا|أ|ب|ج|د)[\)\]]|[A-Da-d][\)\.\:\]]\s))[\(\[]?\s*(iii|ii|iv|i|[A-Da-d]|الف|ا|أ|ب|ج|د)\s*[\)\.\:\]]\s*/gi;
     const matches: { idx: number; index: number; end: number }[] = [];
     let m: RegExpExecArray | null;
     while ((m = regex.exec(stripped)) !== null) {
-      const rawTok = m[1].toLowerCase();
-      const letter = romanToLetter[rawTok] ?? rawTok.toUpperCase();
+      const rawTok = m[1];
+      const lowerTok = rawTok.toLowerCase();
+      const letter = romanToLetter[lowerTok] ?? (/[A-Za-z]/.test(rawTok) ? rawTok.toUpperCase() : rawTok);
       const idx = labelMap[letter];
       if (idx === undefined) continue;
-      // Only treat single-char Roman "i" as option marker if bracketed or followed by )/.
-      if (rawTok === 'i' && !/[\(\[\)\.\]]/.test(m[0])) continue;
+      // Only treat single-char Roman "i" or Arabic "ا" as option marker if bracketed or followed by )/.
+      if ((lowerTok === 'i' || rawTok === 'ا' || rawTok === 'أ') && !/[\(\[\)\.\]]/.test(m[0])) {
+        continue;
+      }
       matches.push({ idx, index: m.index, end: regex.lastIndex });
     }
     if (matches.length === 0) return [];
@@ -111,7 +129,7 @@ export function parseAiMcqText(rawText: string): ParsedMcq[] {
   };
 
   const answerRegex =
-    /^(?:[-*•]\s*)?(?:\*\*|__)?(?:Answer|Correct(?:\s+(?:Answer|Option))?|Ans\.?|Key)(?:\*\*|__)?[\s\:\-\=\.>]+(?:\*\*|__)?(?:Option\s*)?[\(\[]?([A-Da-d1-4]|iii|ii|iv|i)[\)\]\.\:\-\s]?/i;
+    /^(?:[-*•]\s*)?(?:\*\*|__)?(?:Answer|Correct(?:\s+(?:Answer|Option))?|Ans\.?|Key|جواب|الإجابة|الجواب)(?:\*\*|__)?\s*[\:\-\=\.>]+\s*(?:\*\*|__)?(?:Option\s*)?[\(\[]?\s*([A-Da-d1-4]|iii|ii|iv|i|الف|ا|أ|ب|ج|د)\s*[\)\]\.\:\-\s]?/i;
   const questionStartRegex =
     /^(?:\*\*|__)?(?:Q(?:uestion)?\.?\s*#?\s*)?(\d{1,3})\s*[\)\.\:\-]\s*(.+)$/i;
   const conversationalNoiseRegex =

@@ -34,6 +34,7 @@ import { formatTime, ParsedMcq } from '../utils/examHelpers';
 import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
 import { AiPasteMcqPanel } from './AiPasteMcqPanel';
+import { MathText } from './MathText';
 import type {
   AdminTab,
   ExamResult,
@@ -1722,7 +1723,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                           >
                             <div className="text-sm min-w-0">
                               <p className="font-semibold text-slate-900 mb-1.5">
-                                {idx + 1}. {q.question}
+                                {idx + 1}. <MathText text={q.question} />
                                 {loggedInAdmin.role === 'power' && q.ownerName && (
                                   <span className="ml-2 text-xs font-normal text-slate-500">
                                     · {q.ownerName}
@@ -1739,7 +1740,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                                         : 'text-slate-600'
                                     }`}
                                   >
-                                    {['A', 'B', 'C', 'D'][oIdx]}: {opt}
+                                    {['A', 'B', 'C', 'D'][oIdx]}: <MathText text={opt} />
                                   </span>
                                 ))}
                               </div>

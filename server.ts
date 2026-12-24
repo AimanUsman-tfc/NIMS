@@ -40,18 +40,25 @@ interface OcrBatchResponse {
   answerKey: ExtractedAnswerKeyItem[];
 }
 
-const OCR_SYSTEM_INSTRUCTION = `You are a precise OCR transcription engine for academic MCQ exam papers.
+const OCR_SYSTEM_INSTRUCTION = `You are a precise multilingual OCR transcription engine for academic MCQ exam papers (English, Urdu, Arabic, Mathematics, Physics, Chemistry).
 Extract EVERY numbered multiple-choice question (MCQ) and EVERY answer-key entry visible in the provided page image(s).
 
 Rules:
-1. Ignore institute banners, logos, student name/roll boxes, headers, footers ("Print DateTime", "Page X of Y"), section titles ("Q1. Choose the correct answer"), and background watermarks.
-2. Preserve exact question numbering (questionNumber), exact wording, punctuation, IP addresses (e.g. 192.168.1.10), formulas, and superscripts using caret notation (e.g. 2^16, 2^32, 2^64, 2^128, 2^256).
-3. For each MCQ, return exactly 4 option strings in order [A, B, C, D] with the leading markers like "(A)", "A)", "B.", etc. stripped off.
-4. Combine wrapped lines of multi-column or 2x2-grid options cleanly into single strings without mixing text from neighboring columns.
-5. If an Answer Key table is shown (including black-and-white / inverted checkerboard tables like "1 | (B) | 2 | (A) ..."), read EVERY row carefully from left to right and return each { questionNumber, answer } where answer is a single uppercase letter "A", "B", "C", or "D".
-6. If a question explicitly marks its correct answer inline (e.g. "*" or "Answer: B"), include it in answerKey.
-7. Never invent, solve, or guess missing answers. If a page has no answer key, return an empty answerKey array. If a page is only an answer key or blank/watermark-only, return an empty questions array.
-8. Return ONLY valid JSON matching the schema.`;
+1. Ignore institute banners, logos, student name/roll boxes, headers, footers ("Print DateTime", "Page X of Y"), section titles ("Q1. Choose the correct answer", "سوال نمبر 1"), and background watermarks.
+2. Preserve exact question numbering (questionNumber), exact wording, blanks ("......"), and punctuation.
+3. URDU & ARABIC (RTL) PAPERS:
+   - Transcribe in EXACT LOGICAL Unicode reading order (never reversed or disconnected).
+   - In Urdu/Arabic exam papers, question numbers (e.g. ".1", "1.", "۱.") sit on the RIGHT margin, and options run RIGHT-TO-LEFT: (A)/(الف) rightmost, (B)/(ب), (C)/(ج), (D)/(د) leftmost. Always return options strictly in logical [A, B, C, D] order.
+   - Keep short Urdu/Arabic stems (even 1 word like "کرنا:" or "ڈالنا:") and punctuation-only options (e.g. "!", "؟", "?", "،", "۔", ":-", '""') exactly as printed.
+4. MATHEMATICS / PHYSICS / CHEMISTRY EQUATIONS:
+   - Preserve EVERY mathematical equation, fraction, square root, exponent, subscript, integral, summation, limit, matrix, vector, and Greek symbol EXACTLY as printed using clean LaTeX wrapped in $...$ (for example: $\\frac{a+b}{c}$, $\\sqrt{x^2+1}$, $\\int_0^1 x^2\\,dx$, $\\sum_{i=1}^n i$, $2^{32}$, $\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}$, $\\sin^2\\theta + \\cos^2\\theta = 1$, $\\leq$, $\\neq$, $\\pm$).
+   - Do NOT simplify, solve, or alter equations. Keep IP addresses (192.168.1.10) and plain text outside $...$.
+5. For each MCQ, return exactly 4 option strings in order [A, B, C, D] with leading markers like "(A)", "A)", "B.", "(الف)", "(ب)", "(ج)", "(د)" stripped off.
+6. Combine wrapped lines of multi-column or 2x2-grid options cleanly into single strings without mixing text from neighboring columns.
+7. If an Answer Key table is shown (including black-and-white / inverted checkerboard tables like "1 | (B) | 2 | (A) ..."), read EVERY row carefully and return each { questionNumber, answer } where answer is a single uppercase letter "A", "B", "C", or "D". Map Urdu/Arabic key letters (الف/ا->A, ب->B, ج->C, د->D).
+8. If a question explicitly marks its correct answer inline (e.g. "*", "✓", or "Answer: B"), include it in answerKey.
+9. Never invent, solve, or guess missing answers. If a page has no answer key, return an empty answerKey array. If a page is only an answer key or blank/watermark-only, return an empty questions array.
+10. Return ONLY valid JSON matching the schema.`;
 
 const OCR_RESPONSE_SCHEMA = {
   type: 'object',
@@ -102,7 +109,7 @@ function sanitizeOcrResult(parsed: unknown): OcrBatchResponse {
           .map((o) => (typeof o === 'string' ? o.replace(/\s+/g, ' ').trim().slice(0, 400) : ''))
           .filter((o) => o.length > 0)
       : [];
-    if (Number.isInteger(qNum) && qNum >= 1 && qNum <= 500 && qText.length >= 3 && opts.length === 4) {
+    if (Number.isInteger(qNum) && qNum >= 1 && qNum <= 500 && qText.length >= 2 && opts.length === 4) {
       questions.push({
         questionNumber: qNum,
         question: qText,
@@ -226,11 +233,13 @@ async function startServer() {
       return;
     }
 
-    const body = req.body as { images?: unknown };
+    const body = req.body as { images?: unknown; mode?: unknown };
     if (!body || !Array.isArray(body.images) || body.images.length === 0) {
       res.status(400).json({ error: 'No page images provided for OCR.' });
       return;
     }
+    const mode =
+      body.mode === 'urdu' || body.mode === 'math' ? body.mode : 'auto';
 
     if (body.images.length > MAX_IMAGES_PER_REQUEST) {
       res.status(400).json({
@@ -266,7 +275,14 @@ async function startServer() {
       .map((img, i) => (img.pageNumber ? `Page ${img.pageNumber}` : `Image ${i + 1}`))
       .join(', ');
 
-    const promptText = `Extract all numbered MCQs (with exact 4 options A-D) and any Answer Key entries visible on ${pageSummary}. Ignore headers, footers, and watermarks.`;
+    const modeHint =
+      mode === 'urdu'
+        ? ' This is an Urdu/Arabic RTL exam paper — read right-to-left, keep exact Nastaleeq/Naskh Unicode in logical order, keep short stems and punctuation options verbatim, and return options in [A, B, C, D] order.'
+        : mode === 'math'
+        ? ' This is a Mathematics/Science paper — transcribe every equation, fraction, root, exponent, integral, matrix, and Greek symbol verbatim using clean LaTeX wrapped in $...$.'
+        : ' If the page contains Urdu/Arabic script, preserve logical RTL Unicode order and keep options in [A, B, C, D] order. If it contains mathematical equations, preserve them verbatim using LaTeX in $...$.';
+
+    const promptText = `Extract all numbered MCQs (with exact 4 options A-D) and any Answer Key entries visible on ${pageSummary}. Ignore headers, footers, and watermarks.${modeHint}`;
 
     try {
       const result = await runOcrWithRetry(validImages, promptText);

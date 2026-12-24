@@ -26,6 +26,7 @@ import { formatTime, ParsedMcq } from '../utils/examHelpers';
 import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
 import { AiPasteMcqPanel } from './AiPasteMcqPanel';
+import { MathText } from './MathText';
 import type {
   ExamResult,
   LoggedInAdmin,
@@ -1254,7 +1255,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                           >
                             <div className="text-sm min-w-0">
                               <p className="font-semibold text-slate-900 mb-1.5">
-                                {idx + 1}. {q.question}
+                                {idx + 1}. <MathText text={q.question} />
                               </p>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-xs">
                                 {q.options.map((opt, oIdx) => (
@@ -1266,7 +1267,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                                         : 'text-slate-600'
                                     }`}
                                   >
-                                    {['A', 'B', 'C', 'D'][oIdx]}: {opt}
+                                    {['A', 'B', 'C', 'D'][oIdx]}: <MathText text={opt} />
                                   </span>
                                 ))}
                               </div>

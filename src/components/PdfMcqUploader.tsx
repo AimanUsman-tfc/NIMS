@@ -20,10 +20,13 @@ import {
   ocrSelectedPdfPages,
   parseAnswerKeyText,
   parsePdfMcqsWithAnswerKey,
+  type OcrLanguage,
+  type OcrMode,
   type ParsedPdfQuestion,
   type PdfMcqParseResult
 } from '../utils/pdfMcqParser';
 import type { ParsedMcq } from '../utils/examHelpers';
+import { MathText } from './MathText';
 
 interface PdfMcqUploaderProps {
   onImportQuestions: (questions: ParsedMcq[]) => Promise<void>;
@@ -62,6 +65,9 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
   const [skippedNumbers, setSkippedNumbers] = useState<number[]>([]);
   const [readingStatus, setReadingStatus] = useState('');
   const [ocrEngine, setOcrEngine] = useState<'none' | 'cloud' | 'local'>('none');
+  const [ocrMode, setOcrMode] = useState<OcrMode>('auto');
+  const [visualUrduWarning, setVisualUrduWarning] = useState(false);
+  const detectedLangRef = useRef<OcrLanguage>('eng');
 
   const applyParseResult = (result: PdfMcqParseResult, rawPreview: string) => {
     setExtractedText(rawPreview);
@@ -180,10 +186,13 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setIsReading(true);
     setReadingStatus('Re-scanning PDF pages as images (OCR)...');
     setOcrEngine('none');
+    setVisualUrduWarning(false);
     try {
+      const targetLang: OcrLanguage = ocrMode === 'urdu' ? 'urd' : detectedLangRef.current;
       const { result, rawPreviewText, ocrEngine: engine } = await ocrScannedPdfMcqs(
         pdfFile,
-        setReadingStatus
+        setReadingStatus,
+        { mode: ocrMode, language: targetLang }
       );
       setOcrEngine(engine);
       applyParseResult(result, rawPreviewText);
@@ -237,19 +246,32 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setAnswerKeyFound(false);
     setTotalAnswerKeys(0);
     setSkippedNumbers([]);
+    setVisualUrduWarning(false);
     lastPdfFileRef.current = pdfFile ?? null;
 
     try {
       if (pdfFile) {
-        const { text, pageCount: pages, pageTexts, scannedPageNumbers } =
-          await extractTextFromPdf(pdfFile);
+        const {
+          text,
+          pageCount: pages,
+          pageTexts,
+          scannedPageNumbers,
+          hasRtlScript,
+          hasVisualReversedUrdu,
+          hasComplexMath,
+          detectedLanguage
+        } = await extractTextFromPdf(pdfFile);
         setPageCount(pages);
+        detectedLangRef.current = detectedLanguage;
+        const autoMode: OcrMode = hasRtlScript ? 'urdu' : hasComplexMath ? 'math' : 'auto';
+        setOcrMode(autoMode);
 
         if (scannedPageNumbers.length === pages || !text || text.trim().length < 20) {
           // Automatically run full OCR on scanned / image-only PDFs
           const { result, rawPreviewText, ocrEngine: engine } = await ocrScannedPdfMcqs(
             pdfFile,
-            setReadingStatus
+            setReadingStatus,
+            { mode: autoMode, language: detectedLanguage }
           );
           setOcrEngine(engine);
           applyParseResult(result, rawPreviewText);
@@ -261,7 +283,8 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
           const { pageTextByNumber, ocrEngine: engine } = await ocrSelectedPdfPages(
             pdfFile,
             scannedPageNumbers,
-            setReadingStatus
+            setReadingStatus,
+            { mode: autoMode, language: detectedLanguage }
           );
           const mergedPages = pageTexts.map((existing, idx) => {
             const ocrText = pageTextByNumber[idx + 1];
@@ -269,17 +292,27 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
           });
           setOcrEngine(engine);
           applyParsedText(mergedPages.filter(Boolean).join('\n\n'));
+          if (hasVisualReversedUrdu) {
+            setVisualUrduWarning(true);
+          }
           return;
         }
 
         applyParsedText(text);
+        if (hasVisualReversedUrdu) {
+          setVisualUrduWarning(true);
+        }
       } else {
+        const targetLang: OcrLanguage = ocrMode === 'urdu' ? 'urd' : 'eng';
         const {
           result,
           pageCount: count,
           rawPreviewText,
           ocrEngine: engine
-        } = await ocrImageFilesMcqs(imageFiles, setReadingStatus);
+        } = await ocrImageFilesMcqs(imageFiles, setReadingStatus, {
+          mode: ocrMode,
+          language: targetLang
+        });
         setOcrEngine(engine);
         setPageCount(count);
         applyParseResult(result, rawPreviewText);
@@ -316,6 +349,9 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
     setSkippedNumbers([]);
     setReadingStatus('');
     setOcrEngine('none');
+    setOcrMode('auto');
+    setVisualUrduWarning(false);
+    detectedLangRef.current = 'eng';
     setErrorMsg('');
     setShowRawText(false);
     lastPdfFileRef.current = null;
@@ -436,7 +472,7 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
                 Click to upload or drag &amp; drop MCQ PDF or Paper Photo
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Supports 1-col, 2-col booklet, scanned/mixed PDFs (auto OCR), photos &amp; Answer Key at the end
+                English, Urdu, Arabic &amp; Math equations · 1-col, 2-col, scanned/mixed PDFs, photos &amp; Answer Key at end
               </p>
             </div>
           </div>
@@ -526,6 +562,11 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
               <p className="text-[11px] font-medium text-amber-900 bg-amber-100/70 border border-amber-300 rounded px-2 py-1 mt-1">
                 Skipped / needs check: Q{skippedNumbers.slice(0, 12).join(', Q')}
                 {skippedNumbers.length > 12 ? ` (+${skippedNumbers.length - 12} more)` : ''} (only 4-option MCQs imported)
+              </p>
+            )}
+            {visualUrduWarning && (
+              <p className="text-[11px] font-medium text-amber-900 bg-amber-100/70 border border-amber-300 rounded px-2 py-1 mt-1">
+                This Urdu PDF stores text in visual/reversed font order (and may use drawn symbols for punctuation). For exact Nastaleeq text, use &ldquo;Re-Scan as Image (OCR)&rdquo; below (requires Cloud OCR API key) or review wording before importing.
               </p>
             )}
           </div>
@@ -624,11 +665,11 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
             {visibleQuestions.map(({ q, originalIndex: qIdx }) => (
               <div key={`${q.questionNumber}-${qIdx}`} className="p-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-xs font-semibold text-slate-900 leading-snug">
+                  <p className="text-xs font-semibold text-slate-900 leading-snug flex-1 min-w-0">
                     <span className="font-mono text-indigo-700 mr-1">
                       Q{q.questionNumber}.
                     </span>
-                    {q.question}
+                    <MathText text={q.question} className="inline" />
                   </p>
                   <button
                     type="button"
@@ -657,7 +698,9 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
                         <span className="font-mono font-bold shrink-0">
                           {OPTION_LETTERS[optIdx]}:
                         </span>
-                        <span className="leading-snug">{opt}</span>
+                        <span className="leading-snug min-w-0 flex-1">
+                          <MathText text={opt} />
+                        </span>
                       </button>
                     );
                   })}
@@ -722,13 +765,25 @@ export const PdfMcqUploader: React.FC<PdfMcqUploaderProps> = ({
               <span />
             )}
             {lastPdfFileRef.current && !isReading && (
-              <button
-                type="button"
-                onClick={handleForceOcr}
-                className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md transition-colors shrink-0"
-              >
-                Re-Scan as Image (OCR)
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <select
+                  aria-label="OCR Mode"
+                  value={ocrMode}
+                  onChange={(e) => setOcrMode(e.target.value as OcrMode)}
+                  className="px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 rounded-md focus:ring-2 focus:ring-indigo-500 outline-none"
+                >
+                  <option value="auto">Auto</option>
+                  <option value="urdu">Urdu / Arabic</option>
+                  <option value="math">Math</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleForceOcr}
+                  className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md transition-colors shrink-0"
+                >
+                  Re-Scan as Image (OCR)
+                </button>
+              </div>
             )}
           </div>
           {showRawText && extractedText && (
