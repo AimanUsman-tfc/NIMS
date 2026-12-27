@@ -62,6 +62,7 @@ import {
   MAX_EXAM_VIOLATIONS,
   parseTargetClassesInput
 } from './utils/antiCheat';
+import { DataStatusBanner } from './components/DataStatusBanner';
 import { StudentPortal } from './components/StudentPortal';
 import { TeacherPortal } from './components/TeacherPortal';
 import { AdminPortal } from './components/AdminPortal';
@@ -4082,6 +4083,9 @@ export default function App() {
 
       {/* MAIN CONTENT */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10">
+        {!(viewMode === 'student' && studentStep === 'testing') && (
+          <DataStatusBanner loadProblem={loadProblem} pendingResults={pendingResults} />
+        )}
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={viewMode}
