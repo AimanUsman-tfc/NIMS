@@ -30,21 +30,31 @@ export enum OperationType {
   WRITE = 'write'
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
+function getErrorCode(error: unknown): string {
+  return (error as { code?: string } | null)?.code || '';
+}
+
+/** Text for the person using the portal. The technical details go to the console. */
+export function getFirestoreErrorMessage(error: unknown): string {
+  switch (getErrorCode(error)) {
+    case 'resource-exhausted':
+      return 'The free daily database limit is used up, so the portal is paused for everyone. It opens again around 1 PM Pakistan time.';
+    case 'unavailable':
+      return 'The exam database cannot be reached. Check your internet connection and try again.';
+    case 'permission-denied':
+      return 'Your account is not allowed to do this.';
+    default:
+      return 'The database request failed. Please try again.';
+  }
+}
+
+/** Standard edition refuses a query without its index. Enterprise edition runs it as a full scan. */
+export function isMissingIndexError(error: unknown): boolean {
+  return (
+    getErrorCode(error) === 'failed-precondition' &&
+    error instanceof Error &&
+    /index/i.test(error.message)
+  );
 }
 
 export function handleFirestoreError(
@@ -52,25 +62,8 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email
-        })) || []
-    },
-    operationType,
-    path
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error(`Firestore ${operationType} failed on ${path}:`, error);
+  throw new Error(getFirestoreErrorMessage(error));
 }
 
 export async function testConnection(): Promise<void> {
