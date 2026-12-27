@@ -44,6 +44,7 @@ import { usePortalData } from './hooks/usePortalData';
 import {
   fetchExamQuestions,
   fetchStudentResults,
+  isTestIdTaken,
   sortNewestFirst,
   studentRoomsQuery
 } from './services/portalQueries';
@@ -3112,6 +3113,27 @@ export default function App() {
     return duplicates.length;
   };
 
+  const isCheckingTestIdRef = useRef(false);
+  /** Shows the reason when the Test ID cannot be used. */
+  const isTestIdFree = async (testId: string, exceptRoomId?: string): Promise<boolean> => {
+    // A double click must not save the same room twice while the first check is running
+    if (isCheckingTestIdRef.current) return false;
+    isCheckingTestIdRef.current = true;
+    try {
+      const isTaken =
+        testRooms.some((r) => r.id !== exceptRoomId && r.testId.toUpperCase() === testId) ||
+        (user && isFirebaseAdmin && (await isTestIdTaken(db, testId, exceptRoomId)));
+      if (isTaken) showToast('Another Test Room already uses this Test ID.', 'error');
+      return !isTaken;
+    } catch (err) {
+      console.error('Test ID check failed:', err);
+      showToast(getFirestoreErrorMessage(err), 'error');
+      return false;
+    } finally {
+      isCheckingTestIdRef.current = false;
+    }
+  };
+
   const handleCreateTestRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = newRoomId.trim().toUpperCase();
@@ -3130,10 +3152,7 @@ export default function App() {
       return;
     }
 
-    if (testRooms.some((r) => r.testId.toUpperCase() === cleanId)) {
-      showToast('This Test ID already exists.', 'error');
-      return;
-    }
+    if (!(await isTestIdFree(cleanId))) return;
 
     const parsedStartsAt = newRoomStartsAt ? new Date(newRoomStartsAt).getTime() : undefined;
     const parsedEndsAt = newRoomEndsAt ? new Date(newRoomEndsAt).getTime() : undefined;
@@ -3236,10 +3255,7 @@ export default function App() {
       showToast('Enter Test ID, Password, and select at least one topic.', 'error');
       return false;
     }
-    if (testRooms.some((r) => r.id !== roomId && r.testId.toUpperCase() === cleanId)) {
-      showToast('Another Test Room already uses that Test ID.', 'error');
-      return false;
-    }
+    if (!(await isTestIdFree(cleanId, roomId))) return false;
 
     const parsedStartsAt = payload.startsAtInput ? new Date(payload.startsAtInput).getTime() : undefined;
     const parsedEndsAt = payload.endsAtInput ? new Date(payload.endsAtInput).getTime() : undefined;
