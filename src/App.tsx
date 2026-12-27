@@ -342,52 +342,42 @@ export default function App() {
   // ==========================================
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      // Data loads once the role is known, never first as a student and then again as a teacher
+      setAuthReady(false);
       setUser(currentUser);
+      setIsFirebaseAdmin(false);
+      setIsPowerFirebaseAdmin(false);
+      setFirebaseTeacherInvite(null);
       if (currentUser) {
         const emailLower = (currentUser.email || '').trim().toLowerCase();
         const isBootstrapped =
           currentUser.emailVerified && isAdminConsoleEmail(emailLower);
 
-        let adminRoleData: { role?: string; name?: string } | null = null;
-        try {
-          const adminDoc = await getDoc(doc(db, 'admins', currentUser.uid));
-          if (adminDoc.exists()) {
-            adminRoleData = adminDoc.data() as { role?: string; name?: string };
-          }
-        } catch {
-          // Non-admin user
-        }
+        // A failed lookup leaves the account a student: these documents exist only for staff
+        const [adminDoc, inviteSnap] = await Promise.all([
+          getDoc(doc(db, 'admins', currentUser.uid)).catch(() => null),
+          currentUser.emailVerified && emailLower
+            ? getDoc(doc(db, 'faculty_invites', emailLower)).catch(() => null)
+            : null
+        ]);
+        if (auth.currentUser?.uid !== currentUser.uid) return;
 
-        let inviteData: FacultyInvite | null = null;
-        if (currentUser.emailVerified && emailLower) {
-          try {
-            const inviteSnap = await getDoc(doc(db, 'faculty_invites', emailLower));
-            if (inviteSnap.exists()) {
-              const raw = inviteSnap.data() as FacultyInvite;
-              if (raw.status === 'active') {
-                inviteData = raw;
-              }
-            }
-          } catch {
-            // Not registered as teacher yet
-          }
-        }
-        setFirebaseTeacherInvite(inviteData);
+        const adminRoleData = adminDoc?.data() as { role?: string; name?: string } | undefined;
+        const invite = inviteSnap?.data() as FacultyInvite | undefined;
+        const inviteData = invite?.status === 'active' ? invite : null;
 
         const isPower =
           isBootstrapped ||
           (adminRoleData?.role === 'power' && isAdminConsoleEmail(emailLower));
         const isAdmin = isPower || Boolean(adminRoleData) || Boolean(inviteData);
-        setIsPowerFirebaseAdmin(isPower);
-        setIsFirebaseAdmin(isAdmin);
+        // A sign-in handler may have set the role already, so a late lookup must not remove it
+        setFirebaseTeacherInvite((prev) => prev || inviteData);
+        setIsPowerFirebaseAdmin((prev) => prev || isPower);
+        setIsFirebaseAdmin((prev) => prev || isAdmin);
 
         if (emailLower) {
           setStudentEmail(emailLower);
         }
-      } else {
-        setIsFirebaseAdmin(false);
-        setIsPowerFirebaseAdmin(false);
-        setFirebaseTeacherInvite(null);
       }
       setAuthReady(true);
     });
