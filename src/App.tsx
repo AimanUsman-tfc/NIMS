@@ -6,7 +6,6 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
-  signOut,
   User
 } from 'firebase/auth';
 import {
@@ -17,10 +16,9 @@ import {
   deleteDoc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   collection,
-  query,
-  where,
   writeBatch
 } from 'firebase/firestore';
 import {
@@ -38,9 +36,21 @@ import {
   ADMIN_CONSOLE_EMAIL,
   isAdminConsoleEmail,
   OperationType,
-  handleFirestoreError
+  getFirestoreErrorMessage,
+  handleFirestoreError,
+  signOutAndClearCache
 } from './firebase';
-import { COOLDOWN_MS, INITIAL_QUESTIONS, INITIAL_TEST_ROOMS } from './data/seedData';
+import { usePortalData } from './hooks/usePortalData';
+import {
+  fetchExamQuestions,
+  fetchStudentResults,
+  isTestIdTaken,
+  sortNewestFirst,
+  studentRoomsQuery
+} from './services/portalQueries';
+import { uploadPendingResult } from './services/resultUpload';
+import { addPendingResult, readPendingResults, type PendingResult } from './utils/resultOutbox';
+import { COOLDOWN_MS } from './data/seedData';
 import { formatTime, parseAiMcqText, ParsedMcq, sha256Hex, shuffleArray } from './utils/examHelpers';
 import { normalizeQuestionKey } from './utils/pdfMcqParser';
 import {
@@ -53,6 +63,7 @@ import {
   MAX_EXAM_VIOLATIONS,
   parseTargetClassesInput
 } from './utils/antiCheat';
+import { DataStatusBanner } from './components/DataStatusBanner';
 import { StudentPortal } from './components/StudentPortal';
 import { TeacherPortal } from './components/TeacherPortal';
 import { AdminPortal } from './components/AdminPortal';
@@ -66,7 +77,6 @@ import {
 import type {
   AdminTab,
   ExamResult,
-  ExamSession,
   FacultyAdmin,
   FacultyInvite,
   LoggedInAdmin,
@@ -90,21 +100,13 @@ export default function App() {
   const [isFirebaseAdmin, setIsFirebaseAdmin] = useState(false);
   const [isPowerFirebaseAdmin, setIsPowerFirebaseAdmin] = useState(false);
 
-  // Core Data State (initialized with sample data for instant interactive preview)
-  const [questions, setQuestions] = useState<Question[]>(INITIAL_QUESTIONS);
-  const [testRooms, setTestRooms] = useState<TestRoom[]>(INITIAL_TEST_ROOMS);
-  const [submissions, setSubmissions] = useState<ExamResult[]>([]);
-  const [examSessions, setExamSessions] = useState<ExamSession[]>([]);
+  // Core Data State (collections come from usePortalData below)
   const [pendingExamDraft, setPendingExamDraft] = useState<ExamDraftState | null>(null);
+  const [pendingResults, setPendingResults] = useState<PendingResult[]>([]);
   const [studentProfiles, setStudentProfiles] = useState<Record<string, StudentProfile>>({});
-  const [studentProfilesDocs, setStudentProfilesDocs] = useState<StudentProfile[]>([]);
-  const [studentDirectoryDocs, setStudentDirectoryDocs] = useState<StudentProfile[]>([]);
 
   // Role-Based Admin Config State
-  const [powerAdminConfig, setPowerAdminConfig] = useState<PowerAdminConfig | null>(null);
-  const [facultyAdmins, setFacultyAdmins] = useState<FacultyAdmin[]>([]);
   const [firebaseTeacherInvite, setFirebaseTeacherInvite] = useState<FacultyInvite | null>(null);
-  const [isAdminConfigLoaded, setIsAdminConfigLoaded] = useState(true);
 
   // Navigation & Toast State
   const [viewMode, setViewMode] = useState<ViewMode>('student');
@@ -342,52 +344,42 @@ export default function App() {
   // ==========================================
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      // Data loads once the role is known, never first as a student and then again as a teacher
+      setAuthReady(false);
       setUser(currentUser);
+      setIsFirebaseAdmin(false);
+      setIsPowerFirebaseAdmin(false);
+      setFirebaseTeacherInvite(null);
       if (currentUser) {
         const emailLower = (currentUser.email || '').trim().toLowerCase();
         const isBootstrapped =
           currentUser.emailVerified && isAdminConsoleEmail(emailLower);
 
-        let adminRoleData: { role?: string; name?: string } | null = null;
-        try {
-          const adminDoc = await getDoc(doc(db, 'admins', currentUser.uid));
-          if (adminDoc.exists()) {
-            adminRoleData = adminDoc.data() as { role?: string; name?: string };
-          }
-        } catch {
-          // Non-admin user
-        }
+        // A failed lookup leaves the account a student: these documents exist only for staff
+        const [adminDoc, inviteSnap] = await Promise.all([
+          getDoc(doc(db, 'admins', currentUser.uid)).catch(() => null),
+          currentUser.emailVerified && emailLower
+            ? getDoc(doc(db, 'faculty_invites', emailLower)).catch(() => null)
+            : null
+        ]);
+        if (auth.currentUser?.uid !== currentUser.uid) return;
 
-        let inviteData: FacultyInvite | null = null;
-        if (currentUser.emailVerified && emailLower) {
-          try {
-            const inviteSnap = await getDoc(doc(db, 'faculty_invites', emailLower));
-            if (inviteSnap.exists()) {
-              const raw = inviteSnap.data() as FacultyInvite;
-              if (raw.status === 'active') {
-                inviteData = raw;
-              }
-            }
-          } catch {
-            // Not registered as teacher yet
-          }
-        }
-        setFirebaseTeacherInvite(inviteData);
+        const adminRoleData = adminDoc?.data() as { role?: string; name?: string } | undefined;
+        const invite = inviteSnap?.data() as FacultyInvite | undefined;
+        const inviteData = invite?.status === 'active' ? invite : null;
 
         const isPower =
           isBootstrapped ||
           (adminRoleData?.role === 'power' && isAdminConsoleEmail(emailLower));
         const isAdmin = isPower || Boolean(adminRoleData) || Boolean(inviteData);
-        setIsPowerFirebaseAdmin(isPower);
-        setIsFirebaseAdmin(isAdmin);
+        // A sign-in handler may have set the role already, so a late lookup must not remove it
+        setFirebaseTeacherInvite((prev) => prev || inviteData);
+        setIsPowerFirebaseAdmin((prev) => prev || isPower);
+        setIsFirebaseAdmin((prev) => prev || isAdmin);
 
         if (emailLower) {
           setStudentEmail(emailLower);
         }
-      } else {
-        setIsFirebaseAdmin(false);
-        setIsPowerFirebaseAdmin(false);
-        setFirebaseTeacherInvite(null);
       }
       setAuthReady(true);
     });
@@ -395,96 +387,61 @@ export default function App() {
   }, []);
 
   // ==========================================
-  // 2. FIRESTORE REALTIME SYNC (AUTHENTICATED)
+  // 2. FIRESTORE DATA OF THE OPEN SCREEN
   // ==========================================
+  const {
+    testRooms,
+    setTestRooms,
+    questions,
+    setQuestions,
+    submissions,
+    setSubmissions,
+    examSessions,
+    setExamSessions,
+    facultyAdmins,
+    setFacultyAdmins,
+    studentProfilesDocs,
+    setStudentProfilesDocs,
+    studentDirectoryDocs,
+    setStudentDirectoryDocs,
+    powerAdminConfig,
+    setPowerAdminConfig,
+    isLoaded,
+    hasMoreResults,
+    isLoadingMoreResults,
+    loadMoreResults,
+    loadAllResults,
+    loadProblem
+  } = usePortalData({
+    user,
+    authReady,
+    isFirebaseAdmin,
+    isPowerFirebaseAdmin,
+    loggedInAdmin,
+    viewMode,
+    studentStep,
+    teacherTab,
+    adminTab,
+    filterTestId
+  });
+
+  const refreshPendingResults = useCallback(() => {
+    setPendingResults(user ? readPendingResults(user.uid) : []);
+  }, [user]);
+
+  // Send exams that were finished while the database could not be reached
   useEffect(() => {
-    if (!authReady || !user) return;
+    refreshPendingResults();
+    if (!user) return;
+    for (const pending of readPendingResults(user.uid)) {
+      void uploadPendingResult(db, user.uid, pending, refreshPendingResults);
+    }
+  }, [user, refreshPendingResults]);
 
-    // Sync Test Rooms (rule-compliant filtered query for students, full collection for admins/teachers)
-    const roomsQuery = isFirebaseAdmin
-      ? collection(db, 'testRooms')
-      : query(collection(db, 'testRooms'), where('questionsPerStudent', '>=', 1));
-    const unsubRooms = onSnapshot(
-      roomsQuery,
-      async (snapshot) => {
-        if (snapshot.empty && isFirebaseAdmin) {
-          for (const room of INITIAL_TEST_ROOMS) {
-            try {
-              const { id, ...roomFields } = room;
-              await setDoc(doc(db, 'testRooms', id), {
-                ...roomFields,
-                ownerUid: user.uid,
-                ownerKey: (user.email || '').toLowerCase(),
-                ownerEmail: user.email || '',
-                ownerName: user.displayName || 'Power Admin'
-              });
-            } catch (err) {
-              console.error('Seed testRooms error:', err);
-            }
-          }
-        } else if (!snapshot.empty) {
-          const loadedRooms = snapshot.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<TestRoom, 'id'>)
-          }));
-          loadedRooms.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-          setTestRooms(loadedRooms);
-        }
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'testRooms')
-    );
-
-    // Sync Question Bank (rule-compliant filtered query for students, full collection for admins/teachers)
-    const questionsQuery = isFirebaseAdmin
-      ? collection(db, 'questions')
-      : query(collection(db, 'questions'), where('correctIndex', '>=', 0));
-    const unsubQuestions = onSnapshot(
-      questionsQuery,
-      async (snapshot) => {
-        if (snapshot.empty && isFirebaseAdmin) {
-          for (const q of INITIAL_QUESTIONS) {
-            try {
-              const { id, ...qFields } = q;
-              await setDoc(doc(db, 'questions', id), {
-                ...qFields,
-                ownerUid: user.uid,
-                ownerKey: (user.email || '').toLowerCase(),
-                ownerEmail: user.email || '',
-                ownerName: user.displayName || 'Power Admin',
-                createdAt: Date.now()
-              });
-            } catch (err) {
-              console.error('Seed questions error:', err);
-            }
-          }
-        } else if (!snapshot.empty) {
-          const loadedQs = snapshot.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<Question, 'id'>)
-          }));
-          setQuestions(loadedQs);
-        }
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'questions')
-    );
-
-    // Sync Results (Scoped to Student UID unless Admin)
-    const resultsQuery = isFirebaseAdmin
-      ? collection(db, 'results')
-      : query(collection(db, 'results'), where('studentUid', '==', user.uid));
-
-    const unsubResults = onSnapshot(
-      resultsQuery,
-      (snapshot) => {
-        const loadedSubs = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<ExamResult, 'id'>)
-        }));
-        loadedSubs.sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0));
-        setSubmissions(loadedSubs);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'results')
-    );
+  // The student's own account: profile and suspension status
+  const isStudentView = viewMode === 'student';
+  useEffect(() => {
+    if (!authReady || !user || !isStudentView) return;
 
     // Sync Own Student Profile
     const ownEmailLower = (user.email || '').trim().toLowerCase();
@@ -514,7 +471,7 @@ export default function App() {
           }
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `student_profiles/${user.uid}`)
+      (err) => console.error('Loading the student profile failed:', err)
     );
 
     // Sync Admin-managed student directory entry for current verified student email
@@ -554,94 +511,11 @@ export default function App() {
       );
     }
 
-    let unsubPower: (() => void) | undefined;
-    let unsubFaculty: (() => void) | undefined;
-    let unsubAllStudentProfiles: (() => void) | undefined;
-    let unsubStudentDirectory: (() => void) | undefined;
-    let unsubExamSessions: (() => void) | undefined;
-
-    if (isFirebaseAdmin) {
-      unsubExamSessions = onSnapshot(
-        collection(db, 'exam_sessions'),
-        (snapshot) => {
-          const list = snapshot.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ExamSession, 'id'>)
-          }));
-          list.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
-          setExamSessions(list);
-        },
-        (err) => {
-          console.warn('exam_sessions listener warning:', err);
-        }
-      );
-    }
-
-    if (isPowerFirebaseAdmin) {
-      unsubPower = onSnapshot(
-        doc(db, 'nims_config', 'power_admin'),
-        (docSnap) => {
-          if (docSnap.exists() && docSnap.data()?.email) {
-            setPowerAdminConfig(docSnap.data() as PowerAdminConfig);
-          } else {
-            setPowerAdminConfig(null);
-          }
-          setIsAdminConfigLoaded(true);
-        },
-        (err) => handleFirestoreError(err, OperationType.GET, 'nims_config/power_admin')
-      );
-
-      unsubFaculty = onSnapshot(
-        collection(db, 'faculty_admins'),
-        (snapshot) => {
-          const list = snapshot.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<FacultyAdmin, 'id'>)
-          }));
-          list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-          setFacultyAdmins(list);
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'faculty_admins')
-      );
-
-      unsubAllStudentProfiles = onSnapshot(
-        collection(db, 'student_profiles'),
-        (snapshot) => {
-          const list = snapshot.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<StudentProfile, 'id'>)
-          }));
-          setStudentProfilesDocs(list);
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'student_profiles')
-      );
-
-      unsubStudentDirectory = onSnapshot(
-        collection(db, 'student_directory'),
-        (snapshot) => {
-          const list = snapshot.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<StudentProfile, 'id'>)
-          }));
-          setStudentDirectoryDocs(list);
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'student_directory')
-      );
-    }
-
     return () => {
-      unsubRooms();
-      unsubQuestions();
-      unsubResults();
       unsubOwnProfile();
       unsubOwnDirectory?.();
-      unsubPower?.();
-      unsubFaculty?.();
-      unsubAllStudentProfiles?.();
-      unsubStudentDirectory?.();
-      unsubExamSessions?.();
     };
-  }, [authReady, user, isFirebaseAdmin, isPowerFirebaseAdmin]);
+  }, [authReady, user, isStudentView]);
 
   const studentDirectoryList = useMemo(() => {
     const mergedMap = new Map<string, StudentProfile>();
@@ -830,6 +704,7 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    if (!isLoaded.questions) return;
     if (scopedTopics.length > 0 && !scopedTopics.includes(newRoomTopic)) {
       setNewRoomTopic(scopedTopics[0]);
     } else if (scopedTopics.length === 0) {
@@ -849,7 +724,7 @@ export default function App() {
     } else if (scopedTopics.length === 0 && targetTopic !== '__NEW__') {
       setTargetTopic('__NEW__');
     }
-  }, [scopedTopics, newRoomTopic, targetTopic]);
+  }, [isLoaded.questions, scopedTopics, newRoomTopic, targetTopic]);
 
   const aiParsedPreview = useMemo(() => parseAiMcqText(aiPasteText), [aiPasteText]);
 
@@ -938,7 +813,8 @@ export default function App() {
         : 1;
 
       const violationLog = violationLogRef.current.slice(0, 20);
-      const minorEventsCount = minorEventsRef.current;
+      // firestore.rules refuses a result above 500 events
+      const minorEventsCount = Math.min(500, minorEventsRef.current);
       const fastAnswersCount = fastAnswersRef.current;
       const deviceInfo = currentDeviceInfoRef.current || getDeviceSummary();
       const integrityStatus = computeIntegrityStatus(
@@ -984,17 +860,15 @@ export default function App() {
       };
 
       if (user) {
-        try {
-          const docRef = await addDoc(collection(db, 'results'), resultRecord);
-          resultRecord.id = docRef.id;
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, 'results');
-        }
-        try {
-          await deleteDoc(doc(db, 'exam_sessions', user.uid));
-        } catch {
+        // Stored on the device first, so a failed upload cannot lose a finished exam
+        const pending = { id: doc(collection(db, 'results')).id, result: { ...resultRecord } };
+        resultRecord.id = pending.id;
+        addPendingResult(user.uid, pending);
+        await uploadPendingResult(db, user.uid, pending, refreshPendingResults);
+        refreshPendingResults();
+        deleteDoc(doc(db, 'exam_sessions', user.uid)).catch(() => {
           // Best-effort lock release; session also expires automatically
-        }
+        });
       } else {
         setSubmissions((prev) => [{ ...resultRecord, id: `local-${nowTs}` }, ...prev]);
       }
@@ -1010,7 +884,7 @@ export default function App() {
       isSubmittingRef.current = false;
       setIsSubmittingTest(false);
     },
-    [user, exitExamFullscreen]
+    [user, exitExamFullscreen, refreshPendingResults]
   );
 
   // 1-Hour Cooldown Timer
@@ -1456,8 +1330,21 @@ export default function App() {
     }
 
     // Check Admin-managed student accounts (match by Email, Student ID, or Roll No)
+    // The directory is readable by the power admin only, and is not preloaded on this screen
+    let directory = studentDirectoryList;
+    if (isPowerFirebaseAdmin && !isLoaded.students) {
+      try {
+        const directorySnap = await getDocs(collection(db, 'student_directory'));
+        directory = directorySnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<StudentProfile, 'id'>)
+        }));
+      } catch (err) {
+        console.error('Student directory lookup failed:', err);
+      }
+    }
     const allKnownStudents = [
-      ...studentDirectoryList,
+      ...directory,
       ...Object.values(studentProfiles)
     ];
     const matchedManagedStudent = allKnownStudents.find(
@@ -1604,7 +1491,6 @@ export default function App() {
     setIsJoiningRoom(true);
     try {
       let currentRooms = testRooms;
-      let currentQuestions = questions;
 
       let matchedRoom = currentRooms.find(
         (r) =>
@@ -1617,13 +1503,10 @@ export default function App() {
         enterExamFullscreen();
       }
 
-      // If signed in and room wasn't found in local state yet, fetch fresh rooms from Firestore
-      if (!matchedRoom && user) {
+      // The room list is live, so it is fetched only when it has not arrived yet
+      if (!matchedRoom && user && !isLoaded.rooms) {
         try {
-          const roomsLookupQuery = isFirebaseAdmin
-            ? collection(db, 'testRooms')
-            : query(collection(db, 'testRooms'), where('questionsPerStudent', '>=', 1));
-          const freshSnap = await getDocs(roomsLookupQuery);
+          const freshSnap = await getDocsFromServer(studentRoomsQuery(db));
           if (!freshSnap.empty) {
             const loadedRooms = freshSnap.docs.map((d) => ({
               id: d.id,
@@ -1640,6 +1523,8 @@ export default function App() {
           }
         } catch (err) {
           console.error('Direct room lookup error:', err);
+          setFormError(getFirestoreErrorMessage(err));
+          return;
         }
       }
 
@@ -1708,7 +1593,24 @@ export default function App() {
         return;
       }
 
-      const priorAttempts = submissions.filter(
+      // Attempt limits need the complete list: confirmed by the server, plus results not uploaded yet
+      let ownResults = submissions;
+      if (user) {
+        try {
+          ownResults = sortNewestFirst([
+            ...readPendingResults(user.uid)
+              .filter((p) => !p.isRefused)
+              .map((p) => ({ ...p.result, id: p.id })),
+            ...(isLoaded.results ? submissions : await fetchStudentResults(db, user.uid))
+          ]);
+        } catch (err) {
+          console.error('Previous attempts lookup error:', err);
+          exitExamFullscreen();
+          setFormError(getFirestoreErrorMessage(err));
+          return;
+        }
+      }
+      const priorAttempts = ownResults.filter(
         (sub) =>
           (sub.testId || '').trim().toUpperCase() === cleanTestId &&
           ((sub.studentEmail || '').trim().toLowerCase() === emailKey ||
@@ -1752,9 +1654,9 @@ export default function App() {
           ? matchedRoom.topics
           : [matchedRoom.topic]
       )
-        .map((t) => (t || '').trim().toLowerCase())
+        .map((t) => (t || '').trim())
         .filter(Boolean);
-      const roomTopicSet = new Set(roomTopics);
+      const roomTopicSet = new Set(roomTopics.map((t) => t.toLowerCase()));
 
       const findTopicPool = (qList: Question[]) => {
         const scopedPool = qList.filter(
@@ -1768,27 +1670,19 @@ export default function App() {
         return qList.filter((q) => roomTopicSet.has((q.topic || '').trim().toLowerCase()));
       };
 
-      let topicPool = findTopicPool(currentQuestions);
-
-      if (topicPool.length === 0 && user) {
+      // Signed-in students receive the questions of this exam only, at the moment it starts
+      let examQuestions = questions;
+      if (user) {
         try {
-          const questionsLookupQuery = isFirebaseAdmin
-            ? collection(db, 'questions')
-            : query(collection(db, 'questions'), where('correctIndex', '>=', 0));
-          const freshQSnap = await getDocs(questionsLookupQuery);
-          if (!freshQSnap.empty) {
-            const loadedQs = freshQSnap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<Question, 'id'>)
-            }));
-            currentQuestions = loadedQs;
-            setQuestions(loadedQs);
-            topicPool = findTopicPool(loadedQs);
-          }
+          examQuestions = await fetchExamQuestions(db, roomTopics);
         } catch (err) {
-          console.error('Direct questions lookup error:', err);
+          console.error('Exam questions lookup error:', err);
+          exitExamFullscreen();
+          setFormError(getFirestoreErrorMessage(err));
+          return;
         }
       }
+      const topicPool = findTopicPool(examQuestions);
 
       if (topicPool.length === 0) {
         setFormError(`No MCQs found for topic "${matchedRoom.topic}".`);
@@ -1983,7 +1877,7 @@ export default function App() {
     exitExamFullscreen();
     if (user) {
       try {
-        await signOut(auth);
+        await signOutAndClearCache();
       } catch {
         // Ignore signOut errors
       }
@@ -2032,8 +1926,9 @@ export default function App() {
       if (inviteSnap.exists()) {
         existingInvite = inviteSnap.data() as FacultyInvite;
       }
-    } catch {
-      // Proceed to check / self-register
+    } catch (err) {
+      // Not "unregistered": without an answer the teacher must not be registered again
+      handleFirestoreError(err, OperationType.GET, `faculty_invites/${emailLower}`);
     }
 
     if (existingInvite) {
@@ -3218,6 +3113,27 @@ export default function App() {
     return duplicates.length;
   };
 
+  const isCheckingTestIdRef = useRef(false);
+  /** Shows the reason when the Test ID cannot be used. */
+  const isTestIdFree = async (testId: string, exceptRoomId?: string): Promise<boolean> => {
+    // A double click must not save the same room twice while the first check is running
+    if (isCheckingTestIdRef.current) return false;
+    isCheckingTestIdRef.current = true;
+    try {
+      const isTaken =
+        testRooms.some((r) => r.id !== exceptRoomId && r.testId.toUpperCase() === testId) ||
+        (user && isFirebaseAdmin && (await isTestIdTaken(db, testId, exceptRoomId)));
+      if (isTaken) showToast('Another Test Room already uses this Test ID.', 'error');
+      return !isTaken;
+    } catch (err) {
+      console.error('Test ID check failed:', err);
+      showToast(getFirestoreErrorMessage(err), 'error');
+      return false;
+    } finally {
+      isCheckingTestIdRef.current = false;
+    }
+  };
+
   const handleCreateTestRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = newRoomId.trim().toUpperCase();
@@ -3236,10 +3152,7 @@ export default function App() {
       return;
     }
 
-    if (testRooms.some((r) => r.testId.toUpperCase() === cleanId)) {
-      showToast('This Test ID already exists.', 'error');
-      return;
-    }
+    if (!(await isTestIdFree(cleanId))) return;
 
     const parsedStartsAt = newRoomStartsAt ? new Date(newRoomStartsAt).getTime() : undefined;
     const parsedEndsAt = newRoomEndsAt ? new Date(newRoomEndsAt).getTime() : undefined;
@@ -3342,10 +3255,7 @@ export default function App() {
       showToast('Enter Test ID, Password, and select at least one topic.', 'error');
       return false;
     }
-    if (testRooms.some((r) => r.id !== roomId && r.testId.toUpperCase() === cleanId)) {
-      showToast('Another Test Room already uses that Test ID.', 'error');
-      return false;
-    }
+    if (!(await isTestIdFree(cleanId, roomId))) return false;
 
     const parsedStartsAt = payload.startsAtInput ? new Date(payload.startsAtInput).getTime() : undefined;
     const parsedEndsAt = payload.endsAtInput ? new Date(payload.endsAtInput).getTime() : undefined;
@@ -3558,6 +3468,10 @@ export default function App() {
       showToast('No valid MCQs detected. Check the format and try again.', 'error');
       return;
     }
+    if (!isLoaded.questions) {
+      showToast('Your question bank is still loading, so duplicates cannot be checked. Try again in a moment.', 'warning');
+      return;
+    }
 
     // Build normalized key set of existing questions in THIS instructor's bank for the target topic
     const existingKeys = new Set<string>();
@@ -3691,6 +3605,10 @@ export default function App() {
       showToast('No valid MCQs detected. Check the pasted format.', 'error');
       return;
     }
+    if (!isLoaded.questions) {
+      showToast('Your question bank is still loading. Try again in a moment.', 'warning');
+      return;
+    }
     await handleImportParsedQuestions(aiParsedPreview, 'MCQs');
     setAiPasteText('');
   };
@@ -3736,8 +3654,8 @@ export default function App() {
     }
   };
 
-  const filteredSubmissions = useMemo(() => {
-    return scopedSubmissions.filter((sub) => {
+  const filterResults = useCallback((results: ExamResult[]) => {
+    return results.filter((sub) => {
       const matchesSearch =
         sub.studentName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         sub.studentRollNo?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -3765,7 +3683,6 @@ export default function App() {
       return matchesSearch && matchesTest && matchesStatus && matchesInstructor;
     });
   }, [
-    scopedSubmissions,
     searchQuery,
     filterTestId,
     filterStatus,
@@ -3773,6 +3690,11 @@ export default function App() {
     loggedInAdmin,
     powerAdminConfig
   ]);
+
+  const filteredSubmissions = useMemo(
+    () => filterResults(scopedSubmissions),
+    [filterResults, scopedSubmissions]
+  );
 
   const filteredTestRooms = useMemo(() => {
     if (loggedInAdmin?.role !== 'power' || filterInstructorKey === 'ALL') {
@@ -3792,8 +3714,19 @@ export default function App() {
     });
   }, [scopedTestRooms, loggedInAdmin, filterInstructorKey, powerAdminConfig]);
 
-  const handleExportResultsCsv = () => {
-    if (filteredSubmissions.length === 0) {
+  const handleExportResultsCsv = async () => {
+    let exportedResults = filteredSubmissions;
+    if (hasMoreResults) {
+      // The screen shows the newest results only, the file has to contain all of them
+      try {
+        exportedResults = filterResults(await loadAllResults());
+      } catch (err) {
+        console.error('Loading all results for the export failed:', err);
+        showToast(getFirestoreErrorMessage(err), 'error');
+        return;
+      }
+    }
+    if (exportedResults.length === 0) {
       showToast('No results available to export.', 'warning');
       return;
     }
@@ -3821,7 +3754,7 @@ export default function App() {
       'Date & Time'
     ];
 
-    const rows = filteredSubmissions.map((sub) => [
+    const rows = exportedResults.map((sub) => [
       `"${sub.studentName}"`,
       `"${sub.studentRollNo}"`,
       `"${sub.studentClass || ''}"`,
@@ -4052,7 +3985,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={async () => {
-                  await signOut(auth);
+                  await signOutAndClearCache();
                   setLoggedInAdmin(null);
                   setStudentEmail('');
                   setStudentPasswordInput('');
@@ -4166,6 +4099,9 @@ export default function App() {
 
       {/* MAIN CONTENT */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10">
+        {!(viewMode === 'student' && studentStep === 'testing') && (
+          <DataStatusBanner loadProblem={loadProblem} pendingResults={pendingResults} />
+        )}
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={viewMode}
@@ -4274,6 +4210,10 @@ export default function App() {
             scopedSubmissions={scopedSubmissions}
             filteredSubmissions={filteredSubmissions}
             scopedExamSessions={scopedExamSessions}
+            isLoaded={isLoaded}
+            hasMoreResults={hasMoreResults}
+            isLoadingMoreResults={isLoadingMoreResults}
+            onLoadMoreResults={loadMoreResults}
             handleUnlockExamSession={handleUnlockExamSession}
             handleResetStudentAttempt={handleResetStudentAttempt}
             scopedTestRooms={scopedTestRooms}
@@ -4349,7 +4289,7 @@ export default function App() {
                 ? 'adminDashboard'
                 : 'adminLogin'
             }
-            isAdminConfigLoaded={isAdminConfigLoaded}
+            isAdminConfigLoaded
             powerAdminConfig={powerAdminConfig}
             loggedInAdmin={loggedInAdmin?.role === 'power' ? loggedInAdmin : null}
             adminLoginError={adminLoginError}
@@ -4397,6 +4337,10 @@ export default function App() {
             scopedSubmissions={scopedSubmissions}
             filteredSubmissions={filteredSubmissions}
             scopedExamSessions={scopedExamSessions}
+            isLoaded={isLoaded}
+            hasMoreResults={hasMoreResults}
+            isLoadingMoreResults={isLoadingMoreResults}
+            onLoadMoreResults={loadMoreResults}
             handleUnlockExamSession={handleUnlockExamSession}
             handleResetStudentAttempt={handleResetStudentAttempt}
             scopedTestRooms={scopedTestRooms}

@@ -1,10 +1,21 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getAuth, GoogleAuthProvider, signOut } from 'firebase/auth';
+import {
+  clearIndexedDbPersistence,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  terminate
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Data already on the device is reused after a refresh, so Firestore bills only what changed
+export const db = initializeFirestore(
+  app,
+  { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -30,21 +41,31 @@ export enum OperationType {
   WRITE = 'write'
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
+function getErrorCode(error: unknown): string {
+  return (error as { code?: string } | null)?.code || '';
+}
+
+/** Text for the person using the portal. The technical details go to the console. */
+export function getFirestoreErrorMessage(error: unknown): string {
+  switch (getErrorCode(error)) {
+    case 'resource-exhausted':
+      return 'The free daily database limit is used up, so the portal is paused for everyone. It opens again around 1 PM Pakistan time.';
+    case 'unavailable':
+      return 'The exam database cannot be reached. Check your internet connection and try again.';
+    case 'permission-denied':
+      return 'Your account is not allowed to do this.';
+    default:
+      return 'The database request failed. Please try again.';
+  }
+}
+
+/** Standard edition refuses a query without its index. Enterprise edition runs it as a full scan. */
+export function isMissingIndexError(error: unknown): boolean {
+  return (
+    getErrorCode(error) === 'failed-precondition' &&
+    error instanceof Error &&
+    /index/i.test(error.message)
+  );
 }
 
 export function handleFirestoreError(
@@ -52,35 +73,21 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email
-        })) || []
-    },
-    operationType,
-    path
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error(`Firestore ${operationType} failed on ${path}:`, error);
+  throw new Error(getFirestoreErrorMessage(error));
 }
 
-export async function testConnection(): Promise<void> {
+/**
+ * Signs out and deletes the data stored on this device, so the next person on a shared
+ * computer cannot open it. Firestore cannot be used after terminate(), hence the reload.
+ */
+export async function signOutAndClearCache(): Promise<void> {
+  await signOut(auth);
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await terminate(db);
+    await clearIndexedDbPersistence(db);
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+    console.warn('Local data was not cleared, the portal is probably open in another tab:', error);
   }
+  window.location.reload();
 }
-
-testConnection();
