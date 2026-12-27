@@ -16,10 +16,9 @@ import {
   deleteDoc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   collection,
-  query,
-  where,
   writeBatch
 } from 'firebase/firestore';
 import {
@@ -37,10 +36,15 @@ import {
   ADMIN_CONSOLE_EMAIL,
   isAdminConsoleEmail,
   OperationType,
+  getFirestoreErrorMessage,
   handleFirestoreError,
   signOutAndClearCache
 } from './firebase';
 import { usePortalData } from './hooks/usePortalData';
+import {
+  fetchExamQuestions,
+  studentRoomsQuery
+} from './services/portalQueries';
 import { COOLDOWN_MS } from './data/seedData';
 import { formatTime, parseAiMcqText, ParsedMcq, sha256Hex, shuffleArray } from './utils/examHelpers';
 import { normalizeQuestionKey } from './utils/pdfMcqParser';
@@ -1468,7 +1472,6 @@ export default function App() {
     setIsJoiningRoom(true);
     try {
       let currentRooms = testRooms;
-      let currentQuestions = questions;
 
       let matchedRoom = currentRooms.find(
         (r) =>
@@ -1481,13 +1484,10 @@ export default function App() {
         enterExamFullscreen();
       }
 
-      // If signed in and room wasn't found in local state yet, fetch fresh rooms from Firestore
-      if (!matchedRoom && user) {
+      // The room list is live, so it is fetched only when it has not arrived yet
+      if (!matchedRoom && user && !isLoaded.rooms) {
         try {
-          const roomsLookupQuery = isFirebaseAdmin
-            ? collection(db, 'testRooms')
-            : query(collection(db, 'testRooms'), where('questionsPerStudent', '>=', 1));
-          const freshSnap = await getDocs(roomsLookupQuery);
+          const freshSnap = await getDocsFromServer(studentRoomsQuery(db));
           if (!freshSnap.empty) {
             const loadedRooms = freshSnap.docs.map((d) => ({
               id: d.id,
@@ -1504,6 +1504,8 @@ export default function App() {
           }
         } catch (err) {
           console.error('Direct room lookup error:', err);
+          setFormError(getFirestoreErrorMessage(err));
+          return;
         }
       }
 
@@ -1616,9 +1618,9 @@ export default function App() {
           ? matchedRoom.topics
           : [matchedRoom.topic]
       )
-        .map((t) => (t || '').trim().toLowerCase())
+        .map((t) => (t || '').trim())
         .filter(Boolean);
-      const roomTopicSet = new Set(roomTopics);
+      const roomTopicSet = new Set(roomTopics.map((t) => t.toLowerCase()));
 
       const findTopicPool = (qList: Question[]) => {
         const scopedPool = qList.filter(
@@ -1632,27 +1634,19 @@ export default function App() {
         return qList.filter((q) => roomTopicSet.has((q.topic || '').trim().toLowerCase()));
       };
 
-      let topicPool = findTopicPool(currentQuestions);
-
-      if (topicPool.length === 0 && user) {
+      // Signed-in students receive the questions of this exam only, at the moment it starts
+      let examQuestions = questions;
+      if (user) {
         try {
-          const questionsLookupQuery = isFirebaseAdmin
-            ? collection(db, 'questions')
-            : query(collection(db, 'questions'), where('correctIndex', '>=', 0));
-          const freshQSnap = await getDocs(questionsLookupQuery);
-          if (!freshQSnap.empty) {
-            const loadedQs = freshQSnap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<Question, 'id'>)
-            }));
-            currentQuestions = loadedQs;
-            setQuestions(loadedQs);
-            topicPool = findTopicPool(loadedQs);
-          }
+          examQuestions = await fetchExamQuestions(db, roomTopics);
         } catch (err) {
-          console.error('Direct questions lookup error:', err);
+          console.error('Exam questions lookup error:', err);
+          exitExamFullscreen();
+          setFormError(getFirestoreErrorMessage(err));
+          return;
         }
       }
+      const topicPool = findTopicPool(examQuestions);
 
       if (topicPool.length === 0) {
         setFormError(`No MCQs found for topic "${matchedRoom.topic}".`);
