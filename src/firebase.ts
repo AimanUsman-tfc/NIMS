@@ -1,10 +1,21 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getAuth, GoogleAuthProvider, signOut } from 'firebase/auth';
+import {
+  clearIndexedDbPersistence,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  terminate
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Data already on the device is reused after a refresh, so Firestore bills only what changed
+export const db = initializeFirestore(
+  app,
+  { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -66,14 +77,17 @@ export function handleFirestoreError(
   throw new Error(getFirestoreErrorMessage(error));
 }
 
-export async function testConnection(): Promise<void> {
+/**
+ * Signs out and deletes the data stored on this device, so the next person on a shared
+ * computer cannot open it. Firestore cannot be used after terminate(), hence the reload.
+ */
+export async function signOutAndClearCache(): Promise<void> {
+  await signOut(auth);
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await terminate(db);
+    await clearIndexedDbPersistence(db);
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+    console.warn('Local data was not cleared, the portal is probably open in another tab:', error);
   }
+  window.location.reload();
 }
-
-testConnection();

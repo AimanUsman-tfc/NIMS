@@ -6,7 +6,6 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
-  signOut,
   User
 } from 'firebase/auth';
 import {
@@ -38,7 +37,8 @@ import {
   ADMIN_CONSOLE_EMAIL,
   isAdminConsoleEmail,
   OperationType,
-  handleFirestoreError
+  handleFirestoreError,
+  signOutAndClearCache
 } from './firebase';
 import { COOLDOWN_MS, INITIAL_QUESTIONS, INITIAL_TEST_ROOMS } from './data/seedData';
 import { formatTime, parseAiMcqText, ParsedMcq, sha256Hex, shuffleArray } from './utils/examHelpers';
@@ -1983,7 +1983,7 @@ export default function App() {
     exitExamFullscreen();
     if (user) {
       try {
-        await signOut(auth);
+        await signOutAndClearCache();
       } catch {
         // Ignore signOut errors
       }
@@ -4052,7 +4052,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={async () => {
-                  await signOut(auth);
+                  await signOutAndClearCache();
                   setLoggedInAdmin(null);
                   setStudentEmail('');
                   setStudentPasswordInput('');
