@@ -274,3 +274,9 @@ export function parseAiMcqText(rawText: string): ParsedMcq[] {
   commitCurrent();
   return parsedQuestions;
 }
+
+/** Count for a list that may be not loaded yet ("–") or only partly loaded ("50+"). */
+export function formatCount(count: number, isLoaded: boolean, hasMore = false): string {
+  if (!isLoaded && count === 0) return '–';
+  return hasMore ? `${count}+` : String(count);
+}

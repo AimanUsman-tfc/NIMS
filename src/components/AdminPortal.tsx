@@ -35,7 +35,8 @@ import {
   Award,
   RotateCcw
 } from 'lucide-react';
-import { formatTime, ParsedMcq } from '../utils/examHelpers';
+import { formatCount, formatTime, ParsedMcq } from '../utils/examHelpers';
+import type { LoadedData } from '../hooks/usePortalData';
 import { normalizeQuestionKey } from '../utils/pdfMcqParser';
 import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
@@ -45,6 +46,7 @@ import { MathText, isRtlText } from './MathText';
 import { PrintPaperModal } from './PrintPaperModal';
 import { ResultsAnalyticsPanel } from './ResultsAnalyticsPanel';
 import { LiveExamMonitorPanel } from './LiveExamMonitorPanel';
+import { ResultsLoadMore } from './ResultsLoadMore';
 import { PassCertificateModal } from './PassCertificateModal';
 import { EditTestRoomModal, type UpdateTestRoomPayload } from './EditTestRoomModal';
 import type {
@@ -104,6 +106,10 @@ interface AdminPortalProps {
   scopedSubmissions: ExamResult[];
   filteredSubmissions: ExamResult[];
   scopedExamSessions: ExamSession[];
+  isLoaded: LoadedData;
+  hasMoreResults: boolean;
+  isLoadingMoreResults: boolean;
+  onLoadMoreResults: () => void;
   handleUnlockExamSession: (studentUid: string, studentLabel: string) => Promise<void>;
   handleResetStudentAttempt: (result: ExamResult) => Promise<boolean>;
   scopedTestRooms: TestRoom[];
@@ -274,6 +280,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     scopedSubmissions,
     filteredSubmissions,
     scopedExamSessions,
+    isLoaded,
+    hasMoreResults,
+    isLoadingMoreResults,
+    onLoadMoreResults,
     handleUnlockExamSession,
     handleResetStudentAttempt,
     scopedTestRooms,
@@ -1118,7 +1128,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   />
                 )}
                 <Users className="w-3.5 h-3.5 relative z-10" />
-                <span className="relative z-10">Results ({scopedSubmissions.length})</span>
+                <span className="relative z-10">Results ({formatCount(scopedSubmissions.length, isLoaded.results, hasMoreResults)})</span>
               </button>
               <button
                 type="button"
@@ -1137,7 +1147,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   />
                 )}
                 <DoorOpen className="w-3.5 h-3.5 relative z-10" />
-                <span className="relative z-10">Test Rooms ({scopedTestRooms.length})</span>
+                <span className="relative z-10">Test Rooms ({formatCount(scopedTestRooms.length, isLoaded.rooms)})</span>
               </button>
               <button
                 type="button"
@@ -1156,7 +1166,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   />
                 )}
                 <BookOpen className="w-3.5 h-3.5 relative z-10" />
-                <span className="relative z-10">Question Bank ({scopedQuestions.length})</span>
+                <span className="relative z-10">Question Bank ({formatCount(scopedQuestions.length, isLoaded.questions)})</span>
               </button>
               {loggedInAdmin.role === 'power' && (
                 <>
@@ -1178,7 +1188,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                     )}
                     <GraduationCap className="w-3.5 h-3.5 relative z-10" />
                     <span className="relative z-10">
-                      Students ({studentDirectoryList.length})
+                      Students ({formatCount(studentDirectoryList.length, isLoaded.students)})
                     </span>
                   </button>
                   <button
@@ -1198,7 +1208,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                       />
                     )}
                     <Crown className="w-3.5 h-3.5 relative z-10" />
-                    <span className="relative z-10">Admins ({facultyAdmins.length})</span>
+                    <span className="relative z-10">Admins ({formatCount(facultyAdmins.length, isLoaded.faculty)})</span>
                   </button>
                 </>
               )}
@@ -1211,7 +1221,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                 {loggedInAdmin.role === 'power' ? 'Total Test Rooms' : 'My Test Rooms'}
               </span>
               <p className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1">
-                {scopedTestRooms.length}
+                {formatCount(scopedTestRooms.length, isLoaded.rooms)}
               </p>
             </div>
             <div>
@@ -1219,19 +1229,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                 {loggedInAdmin.role === 'power' ? 'Total Submissions' : 'My Submissions'}
               </span>
               <p className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1">
-                {scopedSubmissions.length}
+                {formatCount(scopedSubmissions.length, isLoaded.results, hasMoreResults)}
               </p>
             </div>
             <div>
               <span className="text-xs text-slate-500 block">Passed Students</span>
               <p className="text-2xl font-bold text-emerald-700 font-mono tabular-nums mt-1">
-                {scopedSubmissions.filter((s) => s.passed).length}
+                {formatCount(scopedSubmissions.filter((s) => s.passed).length, isLoaded.results, hasMoreResults)}
               </p>
             </div>
             <div>
               <span className="text-xs text-slate-500 block">Failed Students</span>
               <p className="text-2xl font-bold text-rose-700 font-mono tabular-nums mt-1">
-                {scopedSubmissions.filter((s) => !s.passed).length}
+                {formatCount(scopedSubmissions.filter((s) => !s.passed).length, isLoaded.results, hasMoreResults)}
               </p>
             </div>
           </div>
@@ -1343,7 +1353,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                         colSpan={loggedInAdmin.role === 'power' ? 9 : 8}
                         className="py-12 text-center text-slate-400"
                       >
-                        No student exam submissions recorded yet.
+                        {isLoaded.results ? 'No student exam submissions recorded yet.' : 'Loading results...'}
                       </td>
                     </tr>
                   ) : (
@@ -1434,6 +1444,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                 </tbody>
               </table>
             </div>
+            <ResultsLoadMore
+              loadedCount={scopedSubmissions.length}
+              hasMore={hasMoreResults}
+              isLoading={isLoadingMoreResults}
+              onLoadMore={onLoadMoreResults}
+            />
           </div>
               </div>
         )}

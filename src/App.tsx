@@ -3603,8 +3603,8 @@ export default function App() {
     }
   };
 
-  const filteredSubmissions = useMemo(() => {
-    return scopedSubmissions.filter((sub) => {
+  const filterResults = useCallback((results: ExamResult[]) => {
+    return results.filter((sub) => {
       const matchesSearch =
         sub.studentName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         sub.studentRollNo?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -3632,7 +3632,6 @@ export default function App() {
       return matchesSearch && matchesTest && matchesStatus && matchesInstructor;
     });
   }, [
-    scopedSubmissions,
     searchQuery,
     filterTestId,
     filterStatus,
@@ -3640,6 +3639,11 @@ export default function App() {
     loggedInAdmin,
     powerAdminConfig
   ]);
+
+  const filteredSubmissions = useMemo(
+    () => filterResults(scopedSubmissions),
+    [filterResults, scopedSubmissions]
+  );
 
   const filteredTestRooms = useMemo(() => {
     if (loggedInAdmin?.role !== 'power' || filterInstructorKey === 'ALL') {
@@ -3659,8 +3663,19 @@ export default function App() {
     });
   }, [scopedTestRooms, loggedInAdmin, filterInstructorKey, powerAdminConfig]);
 
-  const handleExportResultsCsv = () => {
-    if (filteredSubmissions.length === 0) {
+  const handleExportResultsCsv = async () => {
+    let exportedResults = filteredSubmissions;
+    if (hasMoreResults) {
+      // The screen shows the newest results only, the file has to contain all of them
+      try {
+        exportedResults = filterResults(await loadAllResults());
+      } catch (err) {
+        console.error('Loading all results for the export failed:', err);
+        showToast(getFirestoreErrorMessage(err), 'error');
+        return;
+      }
+    }
+    if (exportedResults.length === 0) {
       showToast('No results available to export.', 'warning');
       return;
     }
@@ -3688,7 +3703,7 @@ export default function App() {
       'Date & Time'
     ];
 
-    const rows = filteredSubmissions.map((sub) => [
+    const rows = exportedResults.map((sub) => [
       `"${sub.studentName}"`,
       `"${sub.studentRollNo}"`,
       `"${sub.studentClass || ''}"`,
@@ -4141,6 +4156,10 @@ export default function App() {
             scopedSubmissions={scopedSubmissions}
             filteredSubmissions={filteredSubmissions}
             scopedExamSessions={scopedExamSessions}
+            isLoaded={isLoaded}
+            hasMoreResults={hasMoreResults}
+            isLoadingMoreResults={isLoadingMoreResults}
+            onLoadMoreResults={loadMoreResults}
             handleUnlockExamSession={handleUnlockExamSession}
             handleResetStudentAttempt={handleResetStudentAttempt}
             scopedTestRooms={scopedTestRooms}
@@ -4264,6 +4283,10 @@ export default function App() {
             scopedSubmissions={scopedSubmissions}
             filteredSubmissions={filteredSubmissions}
             scopedExamSessions={scopedExamSessions}
+            isLoaded={isLoaded}
+            hasMoreResults={hasMoreResults}
+            isLoadingMoreResults={isLoadingMoreResults}
+            onLoadMoreResults={loadMoreResults}
             handleUnlockExamSession={handleUnlockExamSession}
             handleResetStudentAttempt={handleResetStudentAttempt}
             scopedTestRooms={scopedTestRooms}
