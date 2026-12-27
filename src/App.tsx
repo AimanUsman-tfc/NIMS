@@ -43,8 +43,12 @@ import {
 import { usePortalData } from './hooks/usePortalData';
 import {
   fetchExamQuestions,
+  fetchStudentResults,
+  sortNewestFirst,
   studentRoomsQuery
 } from './services/portalQueries';
+import { uploadPendingResult } from './services/resultUpload';
+import { addPendingResult, readPendingResults, type PendingResult } from './utils/resultOutbox';
 import { COOLDOWN_MS } from './data/seedData';
 import { formatTime, parseAiMcqText, ParsedMcq, sha256Hex, shuffleArray } from './utils/examHelpers';
 import { normalizeQuestionKey } from './utils/pdfMcqParser';
@@ -96,6 +100,7 @@ export default function App() {
 
   // Core Data State (collections come from usePortalData below)
   const [pendingExamDraft, setPendingExamDraft] = useState<ExamDraftState | null>(null);
+  const [pendingResults, setPendingResults] = useState<PendingResult[]>([]);
   const [studentProfiles, setStudentProfiles] = useState<Record<string, StudentProfile>>({});
 
   // Role-Based Admin Config State
@@ -417,6 +422,19 @@ export default function App() {
     adminTab,
     filterTestId
   });
+
+  const refreshPendingResults = useCallback(() => {
+    setPendingResults(user ? readPendingResults(user.uid) : []);
+  }, [user]);
+
+  // Send exams that were finished while the database could not be reached
+  useEffect(() => {
+    refreshPendingResults();
+    if (!user) return;
+    for (const pending of readPendingResults(user.uid)) {
+      void uploadPendingResult(db, user.uid, pending, refreshPendingResults);
+    }
+  }, [user, refreshPendingResults]);
 
   // The student's own account: profile and suspension status
   const isStudentView = viewMode === 'student';
@@ -793,7 +811,8 @@ export default function App() {
         : 1;
 
       const violationLog = violationLogRef.current.slice(0, 20);
-      const minorEventsCount = minorEventsRef.current;
+      // firestore.rules refuses a result above 500 events
+      const minorEventsCount = Math.min(500, minorEventsRef.current);
       const fastAnswersCount = fastAnswersRef.current;
       const deviceInfo = currentDeviceInfoRef.current || getDeviceSummary();
       const integrityStatus = computeIntegrityStatus(
@@ -839,17 +858,15 @@ export default function App() {
       };
 
       if (user) {
-        try {
-          const docRef = await addDoc(collection(db, 'results'), resultRecord);
-          resultRecord.id = docRef.id;
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, 'results');
-        }
-        try {
-          await deleteDoc(doc(db, 'exam_sessions', user.uid));
-        } catch {
+        // Stored on the device first, so a failed upload cannot lose a finished exam
+        const pending = { id: doc(collection(db, 'results')).id, result: { ...resultRecord } };
+        resultRecord.id = pending.id;
+        addPendingResult(user.uid, pending);
+        await uploadPendingResult(db, user.uid, pending, refreshPendingResults);
+        refreshPendingResults();
+        deleteDoc(doc(db, 'exam_sessions', user.uid)).catch(() => {
           // Best-effort lock release; session also expires automatically
-        }
+        });
       } else {
         setSubmissions((prev) => [{ ...resultRecord, id: `local-${nowTs}` }, ...prev]);
       }
@@ -865,7 +882,7 @@ export default function App() {
       isSubmittingRef.current = false;
       setIsSubmittingTest(false);
     },
-    [user, exitExamFullscreen]
+    [user, exitExamFullscreen, refreshPendingResults]
   );
 
   // 1-Hour Cooldown Timer
@@ -1574,7 +1591,24 @@ export default function App() {
         return;
       }
 
-      const priorAttempts = submissions.filter(
+      // Attempt limits need the complete list: confirmed by the server, plus results not uploaded yet
+      let ownResults = submissions;
+      if (user) {
+        try {
+          ownResults = sortNewestFirst([
+            ...readPendingResults(user.uid)
+              .filter((p) => !p.isRefused)
+              .map((p) => ({ ...p.result, id: p.id })),
+            ...(isLoaded.results ? submissions : await fetchStudentResults(db, user.uid))
+          ]);
+        } catch (err) {
+          console.error('Previous attempts lookup error:', err);
+          exitExamFullscreen();
+          setFormError(getFirestoreErrorMessage(err));
+          return;
+        }
+      }
+      const priorAttempts = ownResults.filter(
         (sub) =>
           (sub.testId || '').trim().toUpperCase() === cleanTestId &&
           ((sub.studentEmail || '').trim().toLowerCase() === emailKey ||
