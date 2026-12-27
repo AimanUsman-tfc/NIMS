@@ -2022,8 +2022,9 @@ export default function App() {
       if (inviteSnap.exists()) {
         existingInvite = inviteSnap.data() as FacultyInvite;
       }
-    } catch {
-      // Proceed to check / self-register
+    } catch (err) {
+      // Not "unregistered": without an answer the teacher must not be registered again
+      handleFirestoreError(err, OperationType.GET, `faculty_invites/${emailLower}`);
     }
 
     if (existingInvite) {
