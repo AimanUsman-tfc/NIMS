@@ -244,6 +244,8 @@ interface AdminPortalProps {
   handleDeleteStudentAccount: (student: StudentProfile) => void;
   syncingStudentResultsKey: string | null;
   handleSyncStudentPastResults: (student: StudentProfile) => void;
+  syncingAllStudentResults: boolean;
+  handleSyncAllStudentResults: () => void;
 }
 
 export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
@@ -412,7 +414,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     handleToggleStudentStatus,
     handleDeleteStudentAccount,
     syncingStudentResultsKey,
-    handleSyncStudentPastResults
+    handleSyncStudentPastResults,
+    syncingAllStudentResults,
+    handleSyncAllStudentResults
   } = props;
 
   const [editingQuestion, setEditingQuestion] = React.useState<Question | null>(null);
@@ -2664,15 +2668,33 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                       Changes sync automatically to the student&apos;s Google or ID login.
                     </p>
                   </div>
-                  <div className="relative w-full sm:w-64">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="text"
-                      placeholder="Search Name, Class, Roll, ID..."
-                      value={studentSearchQuery}
-                      onChange={(e) => setStudentSearchQuery(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <button
+                      type="button"
+                      disabled={
+                        syncingAllStudentResults ||
+                        Boolean(syncingStudentResultsKey) ||
+                        studentDirectoryList.length === 0
+                      }
+                      onClick={handleSyncAllStudentResults}
+                      title="Sync every student's current Name, Roll No, and Class to all past exam results in one batch"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${syncingAllStudentResults ? 'animate-spin' : ''}`}
+                      />
+                      <span>{syncingAllStudentResults ? 'Syncing All...' : 'Sync All'}</span>
+                    </button>
+                    <div className="relative flex-1 sm:w-56">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        placeholder="Search Name, Class, Roll, ID..."
+                        value={studentSearchQuery}
+                        onChange={(e) => setStudentSearchQuery(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
 

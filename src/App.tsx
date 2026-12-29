@@ -249,6 +249,7 @@ export default function App() {
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
   const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<string | null>(null);
   const [syncingStudentResultsKey, setSyncingStudentResultsKey] = useState<string | null>(null);
+  const [syncingAllStudentResults, setSyncingAllStudentResults] = useState(false);
 
   // Admin: Create Test Room Form
   const [newRoomId, setNewRoomId] = useState('');
@@ -2832,6 +2833,204 @@ export default function App() {
     }
   };
 
+  const handleSyncAllStudentResults = async () => {
+    if (loggedInAdmin?.role !== 'power' || syncingAllStudentResults) return;
+    if (studentDirectoryList.length === 0) {
+      showToast('No student accounts found to sync.', 'info');
+      return;
+    }
+
+    const byUid = new Map<string, { name: string; rollNo: string; className: string }>();
+    const byEmail = new Map<string, { name: string; rollNo: string; className: string }>();
+
+    for (const student of studentDirectoryList) {
+      const cleanName = (student.name || '').trim().slice(0, 120);
+      const cleanRoll = (student.rollNo || '').trim().toUpperCase().slice(0, 64);
+      const cleanClass = (student.className || '').trim().slice(0, 120);
+      if (!cleanName || !cleanRoll) continue;
+
+      const entry = { name: cleanName, rollNo: cleanRoll, className: cleanClass };
+      const cleanUid = (student.uid || '').trim();
+      if (cleanUid && cleanUid !== 'pending' && cleanUid !== 'guest-preview') {
+        byUid.set(cleanUid, entry);
+      }
+      const cleanEmail = (student.email || '').trim().toLowerCase();
+      if (cleanEmail) {
+        byEmail.set(cleanEmail, entry);
+      }
+    }
+
+    if (byUid.size === 0 && byEmail.size === 0) {
+      showToast('No valid student profiles found to sync.', 'warning');
+      return;
+    }
+
+    const resolveTarget = (sub: { studentUid?: string; studentEmail?: string }) => {
+      const uid = (sub.studentUid || '').trim();
+      if (uid && byUid.has(uid)) return byUid.get(uid)!;
+      const email = (sub.studentEmail || '').trim().toLowerCase();
+      if (email && byEmail.has(email)) return byEmail.get(email)!;
+      return null;
+    };
+
+    const applyBulkLocalUpdates = (
+      updatesById: Map<string, { name: string; rollNo: string; className: string }>
+    ) => {
+      if (updatesById.size === 0) return;
+      setSubmissions((prev) =>
+        prev.map((sub) => {
+          if (!sub.id || !updatesById.has(sub.id)) return sub;
+          const target = updatesById.get(sub.id)!;
+          const next: ExamResult = {
+            ...sub,
+            studentName: target.name,
+            studentRollNo: target.rollNo
+          };
+          if (target.className) {
+            next.studentClass = target.className;
+          } else {
+            delete next.studentClass;
+          }
+          return next;
+        })
+      );
+
+      setSelectedSubmissionModal((prev) => {
+        if (!prev?.id || !updatesById.has(prev.id)) return prev;
+        const target = updatesById.get(prev.id)!;
+        const next: ExamResult = {
+          ...prev,
+          studentName: target.name,
+          studentRollNo: target.rollNo
+        };
+        if (target.className) {
+          next.studentClass = target.className;
+        } else {
+          delete next.studentClass;
+        }
+        return next;
+      });
+    };
+
+    setSyncingAllStudentResults(true);
+    try {
+      if (!(user && isPowerFirebaseAdmin)) {
+        const updatesById = new Map<string, { name: string; rollNo: string; className: string }>();
+        const touchedStudents = new Set<string>();
+        for (const sub of submissions) {
+          if (!sub.id) continue;
+          const target = resolveTarget(sub);
+          if (!target) continue;
+          const prevClass = (sub.studentClass || '').trim();
+          if (
+            sub.studentName === target.name &&
+            sub.studentRollNo === target.rollNo &&
+            prevClass === target.className
+          ) {
+            continue;
+          }
+          updatesById.set(sub.id, target);
+          touchedStudents.add(sub.studentUid || (sub.studentEmail || '').toLowerCase());
+        }
+        applyBulkLocalUpdates(updatesById);
+        if (updatesById.size > 0) {
+          showToast(
+            `Synced ${updatesById.size} past result${updatesById.size === 1 ? '' : 's'} across ${touchedStudents.size} student${touchedStudents.size === 1 ? '' : 's'}.`,
+            'success'
+          );
+        } else {
+          showToast('All past exam results are already up to date.', 'info');
+        }
+        return;
+      }
+
+      const sourceRows: Array<{
+        id: string;
+        studentUid?: string;
+        studentEmail?: string;
+        studentName?: string;
+        studentRollNo?: string;
+        studentClass?: string;
+      }> =
+        isLoaded.results && !hasMoreResults
+          ? submissions
+              .filter((s): s is ExamResult & { id: string } => Boolean(s.id))
+              .map((s) => ({
+                id: s.id,
+                studentUid: s.studentUid,
+                studentEmail: s.studentEmail,
+                studentName: s.studentName,
+                studentRollNo: s.studentRollNo,
+                studentClass: s.studentClass
+              }))
+          : (await getDocsFromServer(collection(db, 'results'))).docs.map((d) => {
+              const data = d.data() as Partial<ExamResult>;
+              return {
+                id: d.id,
+                studentUid: data.studentUid,
+                studentEmail: data.studentEmail,
+                studentName: data.studentName,
+                studentRollNo: data.studentRollNo,
+                studentClass: data.studentClass
+              };
+            });
+
+      const pendingUpdates: Array<{
+        id: string;
+        target: { name: string; rollNo: string; className: string };
+      }> = [];
+      const touchedStudents = new Set<string>();
+
+      for (const row of sourceRows) {
+        const target = resolveTarget(row);
+        if (!target) continue;
+        const prevName = (row.studentName || '').trim();
+        const prevRoll = (row.studentRollNo || '').trim();
+        const prevClass = (row.studentClass || '').trim();
+        if (
+          prevName === target.name &&
+          prevRoll === target.rollNo &&
+          prevClass === target.className
+        ) {
+          continue;
+        }
+        pendingUpdates.push({ id: row.id, target });
+        touchedStudents.add(row.studentUid || (row.studentEmail || '').toLowerCase());
+      }
+
+      if (pendingUpdates.length === 0) {
+        showToast('All past exam results are already up to date.', 'info');
+        return;
+      }
+
+      const updatesById = new Map<string, { name: string; rollNo: string; className: string }>();
+      const BATCH_CHUNK = 400;
+      for (let i = 0; i < pendingUpdates.length; i += BATCH_CHUNK) {
+        const chunk = pendingUpdates.slice(i, i + BATCH_CHUNK);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.update(doc(db, 'results', item.id), {
+            studentName: item.target.name,
+            studentRollNo: item.target.rollNo,
+            studentClass: item.target.className ? item.target.className : deleteField()
+          });
+          updatesById.set(item.id, item.target);
+        }
+        await batch.commit();
+      }
+
+      applyBulkLocalUpdates(updatesById);
+      showToast(
+        `Synced ${pendingUpdates.length} past result${pendingUpdates.length === 1 ? '' : 's'} across ${touchedStudents.size} student${touchedStudents.size === 1 ? '' : 's'}.`,
+        'success'
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'results');
+    } finally {
+      setSyncingAllStudentResults(false);
+    }
+  };
+
   const handleSaveStudentAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loggedInAdmin?.role !== 'power') return;
@@ -4675,6 +4874,8 @@ export default function App() {
             handleDeleteStudentAccount={handleDeleteStudentAccount}
             syncingStudentResultsKey={syncingStudentResultsKey}
             handleSyncStudentPastResults={handleSyncStudentPastResults}
+            syncingAllStudentResults={syncingAllStudentResults}
+            handleSyncAllStudentResults={handleSyncAllStudentResults}
           />
         )}
           </motion.div>
