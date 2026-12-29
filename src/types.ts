@@ -170,3 +170,8 @@ export interface ExamSession {
   updatedAt: number;
 }
 
+export interface ClassProgramItem {
+  id: string;
+  name: string;
+  active: boolean;
+}

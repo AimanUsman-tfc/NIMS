@@ -178,6 +178,16 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["studentUid", "testId", "sessionId", "active", "startedAt", "expiresAt", "updatedAt"]
+    },
+    "ClassRegistry": {
+      "title": "ClassRegistry",
+      "description": "Single-document master registry of official classes and programs managed by Power Admin.",
+      "type": "object",
+      "properties": {
+        "items": { "type": "array" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["items", "updatedAt"]
     }
   },
   "firestore": {
@@ -220,6 +230,10 @@
     "/exam_sessions/{studentUid}": {
       "schema": { "$ref": "#/entities/ExamSession" },
       "description": "Single-device active exam lock records keyed by student Firebase Auth UID."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ClassRegistry" },
+      "description": "App-wide compact settings documents (e.g. /app_settings/classes for the official Class / Program list)."
     }
   }
 }

@@ -280,3 +280,21 @@ export function formatCount(count: number, isLoaded: boolean, hasMore = false): 
   if (!isLoaded && count === 0) return '–';
   return hasMore ? `${count}+` : String(count);
 }
+
+/** Auto-clean Roll No input: uppercase, collapse spaces, and allow A-Z, 0-9, -, _, /, and space. */
+export function normalizeRollNo(raw: string): string {
+  return (raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\-_/\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .slice(0, 64);
+}
+
+/** Validates cleaned Roll No format (2 to 32 chars, at least one alphanumeric character). */
+export function isValidRollNo(value: string): boolean {
+  const cleaned = normalizeRollNo(value).trim();
+  if (cleaned.length < 2 || cleaned.length > 32) return false;
+  if (!/[A-Z0-9]/.test(cleaned)) return false;
+  return /^[A-Z0-9][A-Z0-9\-_/\s]*$/.test(cleaned);
+}
+

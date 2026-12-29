@@ -24,7 +24,7 @@ import {
   Lock,
   RotateCcw
 } from 'lucide-react';
-import { formatTime } from '../utils/examHelpers';
+import { formatTime, normalizeRollNo } from '../utils/examHelpers';
 import { MathText, isRtlText } from './MathText';
 import { doesRoomMatchStudentClass } from '../utils/antiCheat';
 import { getUiText, type UiLang } from '../utils/i18n';
@@ -99,6 +99,7 @@ interface StudentPortalProps {
   pendingExamDraft: ExamDraftState | null;
   onResumeExamDraft: () => void;
   onDiscardExamDraft: () => void;
+  availableClasses: string[];
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -161,7 +162,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   uiLang,
   pendingExamDraft,
   onResumeExamDraft,
-  onDiscardExamDraft
+  onDiscardExamDraft,
+  availableClasses
 }) => {
   const uiText = getUiText(uiLang);
   const isUiUr = uiLang === 'ur';
@@ -677,28 +679,54 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     data-lpignore="true"
                     data-form-type="other"
                     required
+                    maxLength={32}
                     placeholder="e.g. BSIT-2026-042"
                     value={studentRollNo}
-                    onChange={(e) => setStudentRollNo(e.target.value)}
+                    onChange={(e) => setStudentRollNo(normalizeRollNo(e.target.value))}
                     className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none uppercase font-mono"
                   />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Letters, numbers, dash (-), or slash (/) only. Auto-uppercased.
+                  </p>
                 </div>
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                    Class / Program
+                    Class / Program {availableClasses.length > 0 && <span className="text-rose-600">*</span>}
                   </label>
-                  <input
-                    type="text"
-                    name="nims_stu_class"
-                    autoComplete="off"
-                    data-lpignore="true"
-                    data-form-type="other"
-                    placeholder="e.g. BSIT 6th"
-                    value={studentClass}
-                    onChange={(e) => setStudentClass(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
-                  />
+                  {availableClasses.length > 0 ? (
+                    <>
+                      <select
+                        name="nims_stu_class"
+                        required
+                        value={studentClass}
+                        onChange={(e) => setStudentClass(e.target.value)}
+                        className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                      >
+                        <option value="">-- Select Class / Program --</option>
+                        {availableClasses.map((cls) => (
+                          <option key={cls} value={cls}>
+                            {cls}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        Locked after first setup. Contact Admin if wrong.
+                      </p>
+                    </>
+                  ) : (
+                    <input
+                      type="text"
+                      name="nims_stu_class"
+                      autoComplete="off"
+                      data-lpignore="true"
+                      data-form-type="other"
+                      placeholder="e.g. BSIT 6th"
+                      value={studentClass}
+                      onChange={(e) => setStudentClass(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  )}
                 </div>
               </div>
             )}

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, Save, Layers } from 'lucide-react';
+import { TargetClassesPicker } from './TargetClassesPicker';
 import type { TestRoom } from '../types';
 
 function toDatetimeLocalValue(ts?: number): string {
@@ -29,6 +30,7 @@ export interface UpdateTestRoomPayload {
 interface EditTestRoomModalProps {
   room: TestRoom;
   availableTopics: string[];
+  availableClasses?: string[];
   onClose: () => void;
   onSave: (roomId: string, payload: UpdateTestRoomPayload) => Promise<boolean>;
 }
@@ -36,6 +38,7 @@ interface EditTestRoomModalProps {
 export const EditTestRoomModal: React.FC<EditTestRoomModalProps> = ({
   room,
   availableTopics,
+  availableClasses = [],
   onClose,
   onSave
 }) => {
@@ -213,18 +216,11 @@ export const EditTestRoomModal: React.FC<EditTestRoomModalProps> = ({
             </label>
           </div>
 
-          <label className="space-y-1 block">
-            <span className="text-xs font-semibold text-slate-700">
-              Target Classes (comma-separated, leave blank for all)
-            </span>
-            <input
-              type="text"
-              value={targetClassesInput}
-              onChange={(e) => setTargetClassesInput(e.target.value)}
-              placeholder="e.g. INTER-II, BSIT-4"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </label>
+          <TargetClassesPicker
+            value={targetClassesInput}
+            onChange={setTargetClassesInput}
+            availableClasses={availableClasses}
+          />
 
           <div className="space-y-2 pt-1">
             <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">

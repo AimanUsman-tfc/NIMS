@@ -54,7 +54,15 @@ import {
 import { uploadPendingResult } from './services/resultUpload';
 import { addPendingResult, readPendingResults, type PendingResult } from './utils/resultOutbox';
 import { COOLDOWN_MS } from './data/seedData';
-import { formatTime, parseAiMcqText, ParsedMcq, sha256Hex, shuffleArray } from './utils/examHelpers';
+import {
+  formatTime,
+  isValidRollNo,
+  normalizeRollNo,
+  parseAiMcqText,
+  ParsedMcq,
+  sha256Hex,
+  shuffleArray
+} from './utils/examHelpers';
 import { normalizeQuestionKey } from './utils/pdfMcqParser';
 import {
   computeIntegrityStatus,
@@ -64,6 +72,7 @@ import {
   getDeviceSummary,
   getOrCreateTabSessionId,
   MAX_EXAM_VIOLATIONS,
+  normalizeClassTag,
   parseTargetClassesInput
 } from './utils/antiCheat';
 import { DataStatusBanner } from './components/DataStatusBanner';
@@ -79,6 +88,7 @@ import {
 } from './utils/examDraft';
 import type {
   AdminTab,
+  ClassProgramItem,
   ExamResult,
   FacultyAdmin,
   FacultyInvite,
@@ -251,6 +261,12 @@ export default function App() {
   const [syncingStudentResultsKey, setSyncingStudentResultsKey] = useState<string | null>(null);
   const [syncingAllStudentResults, setSyncingAllStudentResults] = useState(false);
 
+  // Official Classes / Programs registry (single doc: app_settings/classes)
+  const [classPrograms, setClassPrograms] = useState<ClassProgramItem[]>([]);
+  const [isSavingClasses, setIsSavingClasses] = useState(false);
+  const [isRenamingClassSync, setIsRenamingClassSync] = useState(false);
+  const [studentClassFilter, setStudentClassFilter] = useState('ALL');
+
   // Admin: Create Test Room Form
   const [newRoomId, setNewRoomId] = useState('');
   const [newRoomPass, setNewRoomPass] = useState('');
@@ -270,6 +286,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTestId, setFilterTestId] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterClass, setFilterClass] = useState('ALL');
   const [filterInstructorKey, setFilterInstructorKey] = useState('ALL');
 
   // Admin: Question Bank & Smart AI Paste
@@ -290,6 +307,7 @@ export default function App() {
     setSearchQuery('');
     setFilterTestId('ALL');
     setFilterStatus('ALL');
+    setFilterClass('ALL');
     setFilterInstructorKey('ALL');
   }, []);
 
@@ -442,6 +460,49 @@ export default function App() {
       void uploadPendingResult(db, user.uid, pending, refreshPendingResults);
     }
   }, [user, refreshPendingResults]);
+
+  // Single compact doc listener for official Class / Program list (1 read unit per session)
+  useEffect(() => {
+    if (!authReady || !user) return;
+    const unsubClasses = onSnapshot(
+      doc(db, 'app_settings', 'classes'),
+      (snap) => {
+        if (snap.exists()) {
+          const raw = snap.data()?.items;
+          if (Array.isArray(raw)) {
+            const parsed: ClassProgramItem[] = raw
+              .filter((x) => x && typeof x.name === 'string' && x.name.trim().length > 0)
+              .map((x, idx) => ({
+                id: typeof x.id === 'string' && x.id.trim() ? x.id : `cls-${idx}`,
+                name: x.name.trim().slice(0, 80),
+                active: x.active !== false
+              }));
+            setClassPrograms(parsed);
+          }
+        }
+      },
+      (err) => console.warn('Could not load official class list:', err)
+    );
+    return () => unsubClasses();
+  }, [authReady, user]);
+
+  const activeClassNames = useMemo(
+    () => classPrograms.filter((c) => c.active).map((c) => c.name),
+    [classPrograms]
+  );
+
+  const allRegisteredClassNames = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const c of classPrograms) {
+      const k = normalizeClassTag(c.name);
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        out.push(c.name);
+      }
+    }
+    return out;
+  }, [classPrograms]);
 
   // The student's own account: profile and suspension status
   const isStudentView = viewMode === 'student';
@@ -1473,13 +1534,11 @@ export default function App() {
         ? existingProfile?.name || priorSub?.studentName || studentName
         : studentName
     ).trim();
-    const cleanRoll = (
+    const cleanRoll = normalizeRollNo(
       isProfileSavedForEmail
         ? existingProfile?.rollNo || priorSub?.studentRollNo || studentRollNo
         : studentRollNo
-    )
-      .trim()
-      .toUpperCase();
+    ).trim();
     const cleanClass = (
       isProfileSavedForEmail
         ? existingProfile?.className || priorSub?.studentClass || studentClass
@@ -1490,6 +1549,18 @@ export default function App() {
 
     if (!cleanName || !cleanRoll || !cleanTestId || !cleanTestPass) {
       setFormError('Please fill out Full Name, Roll Number, Test ID, and Test Password.');
+      return;
+    }
+
+    if (!isProfileSavedForEmail && !isValidRollNo(cleanRoll)) {
+      setFormError(
+        'Invalid Roll Number format. Use 2–32 letters/numbers (e.g. BSIT-2026-042 or 104).'
+      );
+      return;
+    }
+
+    if (!isProfileSavedForEmail && activeClassNames.length > 0 && !cleanClass) {
+      setFormError('Please select your Class / Program from the dropdown list.');
       return;
     }
 
@@ -3031,19 +3102,327 @@ export default function App() {
     }
   };
 
+  const persistClassPrograms = async (nextItems: ClassProgramItem[]): Promise<boolean> => {
+    const cleanItems = nextItems
+      .filter((c) => c.name.trim().length > 0)
+      .slice(0, 100)
+      .map((c) => ({
+        id: c.id,
+        name: c.name.trim().slice(0, 80),
+        active: c.active !== false
+      }));
+
+    if (user && isPowerFirebaseAdmin) {
+      setIsSavingClasses(true);
+      try {
+        await setDoc(doc(db, 'app_settings', 'classes'), {
+          items: cleanItems,
+          updatedAt: Date.now()
+        });
+        setClassPrograms(cleanItems);
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'app_settings/classes');
+        return false;
+      } finally {
+        setIsSavingClasses(false);
+      }
+    }
+
+    setClassPrograms(cleanItems);
+    return true;
+  };
+
+  const handleAddClassProgram = async (rawName: string): Promise<boolean> => {
+    if (loggedInAdmin?.role !== 'power') return false;
+    const cleanName = rawName.trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (!cleanName) return false;
+    const key = normalizeClassTag(cleanName);
+    if (classPrograms.some((c) => normalizeClassTag(c.name) === key)) {
+      showToast(`Class "${cleanName}" already exists in the list.`, 'warning');
+      return false;
+    }
+    const nextItem: ClassProgramItem = {
+      id: `cls-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      active: true
+    };
+    const ok = await persistClassPrograms([...classPrograms, nextItem]);
+    if (ok) showToast(`Added official class "${cleanName}".`, 'success');
+    return ok;
+  };
+
+  const handleToggleClassActive = async (id: string) => {
+    if (loggedInAdmin?.role !== 'power') return;
+    const target = classPrograms.find((c) => c.id === id);
+    if (!target) return;
+    const nextItems = classPrograms.map((c) => (c.id === id ? { ...c, active: !c.active } : c));
+    const ok = await persistClassPrograms(nextItems);
+    if (ok) {
+      showToast(
+        target.active
+          ? `Archived "${target.name}" (hidden from new students).`
+          : `Restored "${target.name}" to active classes.`,
+        'info'
+      );
+    }
+  };
+
+  const handleDeleteClassProgram = async (id: string) => {
+    if (loggedInAdmin?.role !== 'power') return;
+    const target = classPrograms.find((c) => c.id === id);
+    if (!target) return;
+    const nextItems = classPrograms.filter((c) => c.id !== id);
+    const ok = await persistClassPrograms(nextItems);
+    if (ok) showToast(`Removed "${target.name}" from the official class list.`, 'info');
+  };
+
+  const handleImportExistingClasses = async () => {
+    if (loggedInAdmin?.role !== 'power') return;
+    const candidates: string[] = [];
+    for (const s of studentDirectoryList) {
+      if (s.className && s.className.trim()) candidates.push(s.className.trim());
+    }
+    for (const r of testRooms) {
+      if (Array.isArray(r.targetClasses)) {
+        for (const cls of r.targetClasses) {
+          if (cls && cls.trim()) candidates.push(cls.trim());
+        }
+      }
+    }
+    for (const sub of submissions) {
+      if (sub.studentClass && sub.studentClass.trim()) candidates.push(sub.studentClass.trim());
+    }
+
+    const existingKeys = new Set(classPrograms.map((c) => normalizeClassTag(c.name)));
+    const newItems: ClassProgramItem[] = [];
+    for (const raw of candidates) {
+      const clean = raw.replace(/\s+/g, ' ').slice(0, 80);
+      const key = normalizeClassTag(clean);
+      if (!key || existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      newItems.push({
+        id: `cls-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: clean,
+        active: true
+      });
+    }
+
+    if (newItems.length === 0) {
+      showToast('No new class names found to import.', 'info');
+      return;
+    }
+
+    const ok = await persistClassPrograms([...classPrograms, ...newItems]);
+    if (ok) {
+      showToast(
+        `Imported ${newItems.length} class${newItems.length === 1 ? '' : 'es'} into the official list.`,
+        'success'
+      );
+    }
+  };
+
+  const handleRenameClassAndSync = async (
+    item: ClassProgramItem,
+    rawNewName: string
+  ): Promise<boolean> => {
+    if (loggedInAdmin?.role !== 'power') return false;
+    const newName = rawNewName.trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (!newName) return false;
+    const oldKey = normalizeClassTag(item.name);
+    const newKey = normalizeClassTag(newName);
+
+    if (newName === item.name) return true;
+    const conflict = classPrograms.find(
+      (c) => c.id !== item.id && normalizeClassTag(c.name) === newKey
+    );
+    if (conflict) {
+      showToast(`Class "${conflict.name}" already exists.`, 'error');
+      return false;
+    }
+
+    setIsRenamingClassSync(true);
+    try {
+      const nextItems = classPrograms.map((c) => (c.id === item.id ? { ...c, name: newName } : c));
+      const savedRegistry = await persistClassPrograms(nextItems);
+      if (!savedRegistry) return false;
+
+      let studentCount = 0;
+      let resultCount = 0;
+      let roomCount = 0;
+
+      const matchingStudents = studentDirectoryList.filter(
+        (s) => normalizeClassTag(s.className || '') === oldKey
+      );
+      const matchingRooms = testRooms.filter(
+        (r) =>
+          Array.isArray(r.targetClasses) &&
+          r.targetClasses.some((cls) => normalizeClassTag(cls) === oldKey)
+      );
+
+      if (user && isPowerFirebaseAdmin) {
+        // 1. Sync student_profiles and student_directory
+        for (const s of matchingStudents) {
+          const emailLower = (s.email || '').trim().toLowerCase();
+          const payload: Omit<StudentProfile, 'id'> = {
+            uid: s.uid && s.uid !== 'guest-preview' ? s.uid : 'pending',
+            email: emailLower,
+            name: s.name,
+            rollNo: s.rollNo,
+            className: newName,
+            ...(s.studentId ? { studentId: s.studentId } : {}),
+            ...(s.passwordHash ? { passwordHash: s.passwordHash } : {}),
+            status: s.status || 'active',
+            managedByUid: s.managedByUid || user.uid,
+            createdAt: s.createdAt || Date.now(),
+            updatedAt: Date.now()
+          };
+          const matchingProfileDocs = studentProfilesDocs.filter(
+            (p) =>
+              p.id === s.id || (emailLower && (p.email || '').trim().toLowerCase() === emailLower)
+          );
+          for (const p of matchingProfileDocs) {
+            if (p.id) await setDoc(doc(db, 'student_profiles', p.id), payload);
+          }
+          if (emailLower) {
+            await setDoc(doc(db, 'student_directory', emailLower), payload);
+          }
+          studentCount += 1;
+        }
+
+        // 2. Sync matching past results in chunks (uses Power Admin identity-update rule)
+        const sourceResults: Array<{
+          id: string;
+          studentName?: string;
+          studentRollNo?: string;
+          studentClass?: string;
+        }> =
+          isLoaded.results && !hasMoreResults
+            ? submissions
+                .filter((s): s is ExamResult & { id: string } => Boolean(s.id))
+                .map((s) => ({
+                  id: s.id,
+                  studentName: s.studentName,
+                  studentRollNo: s.studentRollNo,
+                  studentClass: s.studentClass
+                }))
+            : (await getDocsFromServer(collection(db, 'results'))).docs.map((d) => {
+                const data = d.data() as Partial<ExamResult>;
+                return {
+                  id: d.id,
+                  studentName: data.studentName,
+                  studentRollNo: data.studentRollNo,
+                  studentClass: data.studentClass
+                };
+              });
+
+        const resultUpdates = sourceResults.filter(
+          (r) =>
+            normalizeClassTag(r.studentClass || '') === oldKey &&
+            r.studentName &&
+            r.studentRollNo
+        );
+        const BATCH_CHUNK = 400;
+        for (let i = 0; i < resultUpdates.length; i += BATCH_CHUNK) {
+          const chunk = resultUpdates.slice(i, i + BATCH_CHUNK);
+          const batch = writeBatch(db);
+          for (const r of chunk) {
+            batch.update(doc(db, 'results', r.id), {
+              studentName: r.studentName!,
+              studentRollNo: r.studentRollNo!,
+              studentClass: newName
+            });
+          }
+          await batch.commit();
+        }
+        resultCount = resultUpdates.length;
+
+        // 3. Sync matching testRooms targetClasses
+        if (matchingRooms.length > 0) {
+          const roomBatch = writeBatch(db);
+          for (const r of matchingRooms) {
+            const nextTargets = (r.targetClasses || []).map((cls) =>
+              normalizeClassTag(cls) === oldKey ? newName : cls
+            );
+            roomBatch.update(doc(db, 'testRooms', r.id), { targetClasses: nextTargets });
+          }
+          await roomBatch.commit();
+          roomCount = matchingRooms.length;
+        }
+      } else {
+        studentCount = matchingStudents.length;
+        roomCount = matchingRooms.length;
+      }
+
+      // Update local state immediately
+      setStudentProfilesDocs((prev) =>
+        prev.map((p) =>
+          normalizeClassTag(p.className || '') === oldKey ? { ...p, className: newName } : p
+        )
+      );
+      setStudentDirectoryDocs((prev) =>
+        prev.map((p) =>
+          normalizeClassTag(p.className || '') === oldKey ? { ...p, className: newName } : p
+        )
+      );
+      setSubmissions((prev) =>
+        prev.map((s) => {
+          if (normalizeClassTag(s.studentClass || '') !== oldKey) return s;
+          if (!user || !isPowerFirebaseAdmin) resultCount += 1;
+          return { ...s, studentClass: newName };
+        })
+      );
+      setTestRooms((prev) =>
+        prev.map((r) => {
+          if (
+            !Array.isArray(r.targetClasses) ||
+            !r.targetClasses.some((cls) => normalizeClassTag(cls) === oldKey)
+          ) {
+            return r;
+          }
+          return {
+            ...r,
+            targetClasses: r.targetClasses.map((cls) =>
+              normalizeClassTag(cls) === oldKey ? newName : cls
+            )
+          };
+        })
+      );
+
+      showToast(
+        `Renamed "${item.name}" → "${newName}" (synced ${studentCount} student${studentCount === 1 ? '' : 's'}, ${resultCount} result${resultCount === 1 ? '' : 's'}, ${roomCount} room${roomCount === 1 ? '' : 's'}).`,
+        'success'
+      );
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'app_settings/classes');
+      return false;
+    } finally {
+      setIsRenamingClassSync(false);
+    }
+  };
+
   const handleSaveStudentAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loggedInAdmin?.role !== 'power') return;
 
     const cleanName = stuNameInput.trim().slice(0, 120);
     const cleanClass = stuClassInput.trim().slice(0, 120);
-    const cleanRoll = stuRollNoInput.trim().toUpperCase().slice(0, 64);
+    const cleanRoll = normalizeRollNo(stuRollNoInput).trim();
     const cleanStudentId = stuIdInput.trim().toUpperCase().slice(0, 64);
     const cleanEmail = stuEmailInput.trim().toLowerCase().slice(0, 160);
     const cleanPass = stuPassInput.trim();
 
     if (!cleanName || !cleanRoll || !cleanEmail || !cleanEmail.includes('@') || cleanEmail.length < 3) {
       showToast('Enter Student Name, Roll No, and a valid Email ID.', 'error');
+      return;
+    }
+
+    if (!isValidRollNo(cleanRoll)) {
+      showToast(
+        'Invalid Roll Number format. Use 2–32 letters/numbers (e.g. BSIT-2026-042).',
+        'error'
+      );
       return;
     }
 
@@ -4081,6 +4460,9 @@ export default function App() {
         filterStatus === 'ALL' ||
         (filterStatus === 'PASS' && sub.passed) ||
         (filterStatus === 'FAIL' && !sub.passed);
+      const matchesClass =
+        filterClass === 'ALL' ||
+        normalizeClassTag(sub.studentClass || '') === normalizeClassTag(filterClass);
       const subOwnerKey = (
         sub.ownerKey ||
         sub.ownerEmail ||
@@ -4095,12 +4477,13 @@ export default function App() {
         filterInstructorKey === 'ALL' ||
         subOwnerKey === filterInstructorKey.toLowerCase();
 
-      return matchesSearch && matchesTest && matchesStatus && matchesInstructor;
+      return matchesSearch && matchesTest && matchesStatus && matchesClass && matchesInstructor;
     });
   }, [
     searchQuery,
     filterTestId,
     filterStatus,
+    filterClass,
     filterInstructorKey,
     loggedInAdmin,
     powerAdminConfig
@@ -4587,6 +4970,7 @@ export default function App() {
             pendingExamDraft={pendingExamDraft}
             onResumeExamDraft={handleResumeExamDraft}
             onDiscardExamDraft={handleDiscardExamDraft}
+            availableClasses={activeClassNames}
           />
         ) : viewMode === 'teacherLogin' || viewMode === 'teacherDashboard' ? (
           <TeacherPortal
@@ -4638,6 +5022,10 @@ export default function App() {
             setFilterTestId={setFilterTestId}
             filterStatus={filterStatus}
             setFilterStatus={setFilterStatus}
+            filterClass={filterClass}
+            setFilterClass={setFilterClass}
+            activeClassNames={activeClassNames}
+            allRegisteredClassNames={allRegisteredClassNames}
             handleExportResultsCsv={handleExportResultsCsv}
             newRoomId={newRoomId}
             setNewRoomId={setNewRoomId}
@@ -4768,6 +5156,8 @@ export default function App() {
             setFilterTestId={setFilterTestId}
             filterStatus={filterStatus}
             setFilterStatus={setFilterStatus}
+            filterClass={filterClass}
+            setFilterClass={setFilterClass}
             filterInstructorKey={filterInstructorKey}
             setFilterInstructorKey={setFilterInstructorKey}
             handleExportResultsCsv={handleExportResultsCsv}
@@ -4876,6 +5266,18 @@ export default function App() {
             handleSyncStudentPastResults={handleSyncStudentPastResults}
             syncingAllStudentResults={syncingAllStudentResults}
             handleSyncAllStudentResults={handleSyncAllStudentResults}
+            classPrograms={classPrograms}
+            activeClassNames={activeClassNames}
+            allRegisteredClassNames={allRegisteredClassNames}
+            isSavingClasses={isSavingClasses}
+            isRenamingClassSync={isRenamingClassSync}
+            studentClassFilter={studentClassFilter}
+            setStudentClassFilter={setStudentClassFilter}
+            handleAddClassProgram={handleAddClassProgram}
+            handleToggleClassActive={handleToggleClassActive}
+            handleDeleteClassProgram={handleDeleteClassProgram}
+            handleImportExistingClasses={handleImportExistingClasses}
+            handleRenameClassAndSync={handleRenameClassAndSync}
           />
         )}
           </motion.div>

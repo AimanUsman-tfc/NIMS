@@ -222,6 +222,13 @@ service cloud.firestore {
         (!('email' in data) || (data.email is string && data.email.size() <= 160));
     }
 
+    function isValidClassRegistry(data) {
+      return data.keys().hasAll(['items', 'updatedAt']) &&
+        data.keys().hasOnly(['items', 'updatedAt']) &&
+        data.items is list && data.items.size() <= 100 &&
+        data.updatedAt is number;
+    }
+
     // Collection: testRooms
     match /testRooms/{roomId} {
       allow get: if isSignedIn() && isValidId(roomId);
@@ -382,6 +389,15 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(studentUid) && studentUid == request.auth.uid && isValidExamSession(incoming()) &&
         incoming().studentUid == existing().studentUid;
       allow delete: if isValidId(studentUid) && (isAdmin() || (isSignedIn() && studentUid == request.auth.uid));
+    }
+
+    // Collection: app_settings (Single compact config doc for master Class / Program list)
+    match /app_settings/{settingId} {
+      allow get: if isSignedIn() && settingId == 'classes';
+      allow list: if false;
+      allow create: if isPowerAdmin() && settingId == 'classes' && isValidClassRegistry(incoming());
+      allow update: if isPowerAdmin() && settingId == 'classes' && isValidClassRegistry(incoming());
+      allow delete: if false;
     }
   }
 }

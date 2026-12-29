@@ -42,6 +42,7 @@ import { LiveExamMonitorPanel } from './LiveExamMonitorPanel';
 import { ResultsLoadMore } from './ResultsLoadMore';
 import { PassCertificateModal } from './PassCertificateModal';
 import { StudentResultSheetModal } from './StudentResultSheetModal';
+import { TargetClassesPicker } from './TargetClassesPicker';
 import { EditTestRoomModal, type UpdateTestRoomPayload } from './EditTestRoomModal';
 import type {
   ExamResult,
@@ -89,6 +90,10 @@ interface TeacherPortalProps {
   setFilterTestId: (val: string) => void;
   filterStatus: string;
   setFilterStatus: (val: string) => void;
+  filterClass: string;
+  setFilterClass: (val: string) => void;
+  activeClassNames: string[];
+  allRegisteredClassNames: string[];
   handleExportResultsCsv: () => void;
   // Room creation
   newRoomId: string;
@@ -187,6 +192,10 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
     setFilterTestId,
     filterStatus,
     setFilterStatus,
+    filterClass,
+    setFilterClass,
+    activeClassNames,
+    allRegisteredClassNames,
     handleExportResultsCsv,
     newRoomId,
     setNewRoomId,
@@ -905,6 +914,26 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                   <option value="PASS">Passed Only</option>
                   <option value="FAIL">Failed Only</option>
                 </select>
+
+                <select
+                  value={filterClass}
+                  onChange={(e) => setFilterClass(e.target.value)}
+                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white outline-none"
+                >
+                  <option value="ALL">All Classes</option>
+                  {Array.from(
+                    new Set([
+                      ...allRegisteredClassNames,
+                      ...scopedSubmissions
+                        .map((s) => (s.studentClass || '').trim())
+                        .filter(Boolean)
+                    ])
+                  ).map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <button
@@ -1212,18 +1241,11 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                       />
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Target Class(es) (comma-separated, blank = All Classes)
-                    </label>
-                    <input
-                      type="text"
-                      value={newRoomTargetClasses}
-                      onChange={(e) => setNewRoomTargetClasses(e.target.value)}
-                      placeholder="e.g. INTER-I, INTER-II"
-                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
+                  <TargetClassesPicker
+                    value={newRoomTargetClasses}
+                    onChange={setNewRoomTargetClasses}
+                    availableClasses={activeClassNames}
+                  />
                   <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1762,6 +1784,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
           <EditTestRoomModal
             room={editingRoom}
             availableTopics={scopedTopics}
+            availableClasses={activeClassNames}
             onClose={() => setEditingRoom(null)}
             onSave={handleUpdateTestRoom}
           />

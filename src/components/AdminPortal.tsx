@@ -37,10 +37,14 @@ import {
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
-import { formatCount, formatTime, ParsedMcq } from '../utils/examHelpers';
+import { formatCount, formatTime, normalizeRollNo, ParsedMcq } from '../utils/examHelpers';
 import type { LoadedData } from '../hooks/usePortalData';
 import { normalizeQuestionKey } from '../utils/pdfMcqParser';
-import { computeIntegrityStatus, formatDateTimeWindow } from '../utils/antiCheat';
+import {
+  computeIntegrityStatus,
+  formatDateTimeWindow,
+  normalizeClassTag
+} from '../utils/antiCheat';
 import { PdfMcqUploader } from './PdfMcqUploader';
 import { AiPasteMcqPanel } from './AiPasteMcqPanel';
 import { ManualMcqForm } from './ManualMcqForm';
@@ -51,6 +55,8 @@ import { LiveExamMonitorPanel } from './LiveExamMonitorPanel';
 import { ResultsLoadMore } from './ResultsLoadMore';
 import { PassCertificateModal } from './PassCertificateModal';
 import { StudentResultSheetModal } from './StudentResultSheetModal';
+import { AdminClassesManager } from './AdminClassesManager';
+import { TargetClassesPicker } from './TargetClassesPicker';
 import {
   AdminTeacherQuestionOverview,
   formatShortDate,
@@ -60,6 +66,7 @@ import {
 import { EditTestRoomModal, type UpdateTestRoomPayload } from './EditTestRoomModal';
 import type {
   AdminTab,
+  ClassProgramItem,
   ExamResult,
   ExamSession,
   FacultyAdmin,
@@ -133,6 +140,8 @@ interface AdminPortalProps {
   setFilterTestId: (val: string) => void;
   filterStatus: string;
   setFilterStatus: (val: string) => void;
+  filterClass: string;
+  setFilterClass: (val: string) => void;
   filterInstructorKey: string;
   setFilterInstructorKey: (val: string) => void;
   handleExportResultsCsv: () => void;
@@ -246,6 +255,18 @@ interface AdminPortalProps {
   handleSyncStudentPastResults: (student: StudentProfile) => void;
   syncingAllStudentResults: boolean;
   handleSyncAllStudentResults: () => void;
+  classPrograms: ClassProgramItem[];
+  activeClassNames: string[];
+  allRegisteredClassNames: string[];
+  isSavingClasses: boolean;
+  isRenamingClassSync: boolean;
+  studentClassFilter: string;
+  setStudentClassFilter: (val: string) => void;
+  handleAddClassProgram: (name: string) => Promise<boolean>;
+  handleToggleClassActive: (id: string) => Promise<void>;
+  handleDeleteClassProgram: (id: string) => Promise<void>;
+  handleImportExistingClasses: () => Promise<void>;
+  handleRenameClassAndSync: (item: ClassProgramItem, newName: string) => Promise<boolean>;
 }
 
 export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
@@ -311,6 +332,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     setFilterTestId,
     filterStatus,
     setFilterStatus,
+    filterClass,
+    setFilterClass,
     filterInstructorKey,
     setFilterInstructorKey,
     handleExportResultsCsv,
@@ -416,7 +439,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     syncingStudentResultsKey,
     handleSyncStudentPastResults,
     syncingAllStudentResults,
-    handleSyncAllStudentResults
+    handleSyncAllStudentResults,
+    classPrograms,
+    activeClassNames,
+    allRegisteredClassNames,
+    isSavingClasses,
+    isRenamingClassSync,
+    studentClassFilter,
+    setStudentClassFilter,
+    handleAddClassProgram,
+    handleToggleClassActive,
+    handleDeleteClassProgram,
+    handleImportExistingClasses,
+    handleRenameClassAndSync
   } = props;
 
   const [editingQuestion, setEditingQuestion] = React.useState<Question | null>(null);
@@ -1341,6 +1376,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   <option value="FAIL">Failed Only</option>
                 </select>
 
+                <select
+                  value={filterClass}
+                  onChange={(e) => setFilterClass(e.target.value)}
+                  className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white outline-none"
+                >
+                  <option value="ALL">All Classes</option>
+                  {Array.from(
+                    new Set([
+                      ...allRegisteredClassNames,
+                      ...scopedSubmissions
+                        .map((s) => (s.studentClass || '').trim())
+                        .filter(Boolean)
+                    ])
+                  ).map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))}
+                </select>
+
                 {loggedInAdmin.role === 'power' && (
                   <select
                     value={filterInstructorKey}
@@ -1673,18 +1728,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                       />
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Target Class(es) (comma-separated, blank = All Classes)
-                    </label>
-                    <input
-                      type="text"
-                      value={newRoomTargetClasses}
-                      onChange={(e) => setNewRoomTargetClasses(e.target.value)}
-                      placeholder="e.g. INTER-I, INTER-II"
-                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
+                  <TargetClassesPicker
+                    value={newRoomTargetClasses}
+                    onChange={setNewRoomTargetClasses}
+                    availableClasses={activeClassNames}
+                  />
                   <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
@@ -2490,7 +2538,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
 
         {/* TAB 4: STUDENT ACCOUNTS (POWER ADMIN ONLY) */}
         {adminTab === 'students' && loggedInAdmin.role === 'power' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="space-y-6">
+            <AdminClassesManager
+              classPrograms={classPrograms}
+              isSaving={isSavingClasses}
+              isRenamingSync={isRenamingClassSync}
+              onAddClass={handleAddClassProgram}
+              onToggleActive={handleToggleClassActive}
+              onDeleteClass={handleDeleteClassProgram}
+              onImportExisting={handleImportExistingClasses}
+              onRenameClassAndSync={handleRenameClassAndSync}
+            />
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 shadow-xs h-fit">
               <div className="flex items-center justify-between gap-2 mb-1">
                 <div className="flex items-center gap-2">
@@ -2534,13 +2594,36 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Class / Program
                   </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. BSIT 6th Semester"
-                    value={stuClassInput}
-                    onChange={(e) => setStuClassInput(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
-                  />
+                  {activeClassNames.length > 0 ? (
+                    <select
+                      value={stuClassInput}
+                      onChange={(e) => setStuClassInput(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                    >
+                      <option value="">-- Select Class / Program --</option>
+                      {stuClassInput &&
+                        !activeClassNames.some(
+                          (c) => normalizeClassTag(c) === normalizeClassTag(stuClassInput)
+                        ) && (
+                          <option value={stuClassInput}>
+                            {stuClassInput} (Archived / Custom)
+                          </option>
+                        )}
+                      {activeClassNames.map((cls) => (
+                        <option key={cls} value={cls}>
+                          {cls}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="Add classes above or type here"
+                      value={stuClassInput}
+                      onChange={(e) => setStuClassInput(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -2551,9 +2634,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                     <input
                       type="text"
                       required
+                      maxLength={32}
                       placeholder="BSIT-2026-042"
                       value={stuRollNoInput}
-                      onChange={(e) => setStuRollNoInput(e.target.value)}
+                      onChange={(e) => setStuRollNoInput(normalizeRollNo(e.target.value))}
                       className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none font-mono uppercase"
                     />
                   </div>
@@ -2685,11 +2769,30 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                       />
                       <span>{syncingAllStudentResults ? 'Syncing All...' : 'Sync All'}</span>
                     </button>
-                    <div className="relative flex-1 sm:w-56">
+                    <select
+                      value={studentClassFilter}
+                      onChange={(e) => setStudentClassFilter(e.target.value)}
+                      className="px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="ALL">All Classes</option>
+                      {Array.from(
+                        new Set([
+                          ...allRegisteredClassNames,
+                          ...studentDirectoryList
+                            .map((s) => (s.className || '').trim())
+                            .filter(Boolean)
+                        ])
+                      ).map((cls) => (
+                        <option key={cls} value={cls}>
+                          {cls}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="relative flex-1 sm:w-48">
                       <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                       <input
                         type="text"
-                        placeholder="Search Name, Class, Roll, ID..."
+                        placeholder="Search Name, Roll, ID..."
                         value={studentSearchQuery}
                         onChange={(e) => setStudentSearchQuery(e.target.value)}
                         className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none"
@@ -2700,16 +2803,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
 
                 {(() => {
                   const q = studentSearchQuery.trim().toLowerCase();
-                  const visibleStudents = q
-                    ? studentDirectoryList.filter(
-                        (s) =>
-                          (s.name || '').toLowerCase().includes(q) ||
-                          (s.rollNo || '').toLowerCase().includes(q) ||
-                          (s.className || '').toLowerCase().includes(q) ||
-                          (s.studentId || '').toLowerCase().includes(q) ||
-                          (s.email || '').toLowerCase().includes(q)
-                      )
-                    : studentDirectoryList;
+                  const visibleStudents = studentDirectoryList.filter((s) => {
+                    const matchesClass =
+                      studentClassFilter === 'ALL' ||
+                      normalizeClassTag(s.className || '') ===
+                        normalizeClassTag(studentClassFilter);
+                    const matchesText =
+                      !q ||
+                      (s.name || '').toLowerCase().includes(q) ||
+                      (s.rollNo || '').toLowerCase().includes(q) ||
+                      (s.className || '').toLowerCase().includes(q) ||
+                      (s.studentId || '').toLowerCase().includes(q) ||
+                      (s.email || '').toLowerCase().includes(q);
+                    return matchesClass && matchesText;
+                  });
 
                   if (visibleStudents.length === 0) {
                     return (
@@ -2856,6 +2963,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   );
                 })()}
               </div>
+            </div>
             </div>
           </div>
         )}
@@ -3122,6 +3230,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
           <EditTestRoomModal
             room={editingRoom}
             availableTopics={scopedTopics}
+            availableClasses={activeClassNames}
             onClose={() => setEditingRoom(null)}
             onSave={handleUpdateTestRoom}
           />
