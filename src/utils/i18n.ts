@@ -48,6 +48,7 @@ const DICTIONARY = {
     quitAndSubmit: 'Quit & Submit',
     nextQuestion: 'Next Question',
     finishAndSubmit: 'Finish & Submit Exam',
+    noBackNavNotice: 'Forward-only exam: once you move to the next question or time expires, you cannot go back.',
     // Crash recovery banner
     resumeTitle: 'Unfinished Exam Found',
     resumeBody: 'Your progress was auto-saved locally. You can resume right where you left off before time runs out.',
@@ -106,6 +107,7 @@ const DICTIONARY = {
     quitAndSubmit: 'ختم کریں اور جمع کروائیں',
     nextQuestion: 'اگلا سوال',
     finishAndSubmit: 'امتحان مکمل اور جمع کریں',
+    noBackNavNotice: 'آگے بڑھنے کے بعد آپ پچھلے سوال پر واپس نہیں جا سکتے۔ وقت ختم ہونے پر بھی سوال لاک ہو جاتا ہے۔',
     // Crash recovery banner
     resumeTitle: 'ادھورا امتحان محفوظ ملا ہے',
     resumeBody: 'آپ کی پیش رفت خودکار طور پر محفوظ ہو چکی ہے۔ وقت ختم ہونے سے پہلے وہیں سے دوبارہ شروع کریں۔',

@@ -92,6 +92,10 @@ export function studentResultsQuery(db: Firestore, studentUid: string): Query<Do
   return query(collection(db, 'results'), where('studentUid', '==', studentUid));
 }
 
+export function studentResultsByEmailQuery(db: Firestore, email: string): Query<DocumentData> {
+  return query(collection(db, 'results'), where('studentEmail', '==', email));
+}
+
 /** firestore.rules only lets students list rooms with this filter. */
 export function studentRoomsQuery(db: Firestore): Query<DocumentData> {
   return query(collection(db, 'testRooms'), where('questionsPerStudent', '>=', 1));

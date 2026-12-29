@@ -33,7 +33,9 @@ import {
   CopyCheck,
   Check,
   Award,
-  RotateCcw
+  RotateCcw,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { formatCount, formatTime, ParsedMcq } from '../utils/examHelpers';
 import type { LoadedData } from '../hooks/usePortalData';
@@ -48,6 +50,13 @@ import { ResultsAnalyticsPanel } from './ResultsAnalyticsPanel';
 import { LiveExamMonitorPanel } from './LiveExamMonitorPanel';
 import { ResultsLoadMore } from './ResultsLoadMore';
 import { PassCertificateModal } from './PassCertificateModal';
+import { StudentResultSheetModal } from './StudentResultSheetModal';
+import {
+  AdminTeacherQuestionOverview,
+  formatShortDate,
+  resolveOwnerCanonicalKey,
+  type ActivityDateRange
+} from './AdminTeacherQuestionOverview';
 import { EditTestRoomModal, type UpdateTestRoomPayload } from './EditTestRoomModal';
 import type {
   AdminTab,
@@ -233,6 +242,8 @@ interface AdminPortalProps {
   handleSaveStudentAccount: (e: React.FormEvent) => void;
   handleToggleStudentStatus: (student: StudentProfile) => void;
   handleDeleteStudentAccount: (student: StudentProfile) => void;
+  syncingStudentResultsKey: string | null;
+  handleSyncStudentPastResults: (student: StudentProfile) => void;
 }
 
 export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
@@ -399,7 +410,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
     handleCancelEditStudent,
     handleSaveStudentAccount,
     handleToggleStudentStatus,
-    handleDeleteStudentAccount
+    handleDeleteStudentAccount,
+    syncingStudentResultsKey,
+    handleSyncStudentPastResults
   } = props;
 
   const [editingQuestion, setEditingQuestion] = React.useState<Question | null>(null);
@@ -414,8 +427,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
   const [printPaperTopic, setPrintPaperTopic] = React.useState<string | null>(null);
   const [editingRoom, setEditingRoom] = React.useState<TestRoom | null>(null);
   const [certificateResult, setCertificateResult] = React.useState<ExamResult | null>(null);
+  const [resultSheetResult, setResultSheetResult] = React.useState<ExamResult | null>(null);
   const [confirmResetResultId, setConfirmResetResultId] = React.useState<string | null>(null);
   const [resettingResultId, setResettingResultId] = React.useState<string | null>(null);
+  const [selectedQTeacherKey, setSelectedQTeacherKey] = React.useState<string>('ALL');
+  const [qDateRange, setQDateRange] = React.useState<ActivityDateRange>('ALL');
+  const [expandedFolderKeys, setExpandedFolderKeys] = React.useState<Set<string>>(() => new Set());
+  const [showAddQuestionsPanel, setShowAddQuestionsPanel] = React.useState<boolean>(false);
+  const topicFoldersRef = React.useRef<HTMLDivElement | null>(null);
+
+  const toggleTopicFolder = (folderKey: string) => {
+    setExpandedFolderKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderKey)) next.delete(folderKey);
+      else next.add(folderKey);
+      return next;
+    });
+  };
 
   const countTopicDuplicates = (topicQs: Question[]) => {
     const seen = new Set<string>();
@@ -446,6 +474,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
   const handleStartEditQuestion = (q: Question) => {
     setEditingQuestion(q);
     setQEntryMode('single');
+    setShowAddQuestionsPanel(true);
     setTargetTopic(q.topic || '');
     setCustomTopicInput('');
     setNewQText(q.question);
@@ -901,9 +930,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   </div>
                 </div>
 
-                {/* Actions: Pass Certificate & Reset Attempt */}
+                {/* Actions: Download PDF, Pass Certificate & Reset Attempt */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setResultSheetResult(selectedSubmissionModal)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download PDF Sheet</span>
+                    </button>
                     {selectedSubmissionModal.passed && (
                       <button
                         type="button"
@@ -1429,14 +1466,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedSubmissionModal(sub)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-md transition-colors"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View</span>
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setResultSheetResult(sub)}
+                              title="Download Result & Answer Breakdown PDF"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSubmissionModal(sub)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1789,16 +1837,115 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
         )}
 
         {/* TAB 3: QUESTION BANK */}
-        {adminTab === 'questions' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 shadow-xs h-fit">
+        {adminTab === 'questions' && (() => {
+          const isPowerView = loggedInAdmin.role === 'power';
+          const rangeCutoffMs = (() => {
+            const now = new Date();
+            if (qDateRange === 'TODAY') {
+              return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+            }
+            if (qDateRange === 'WEEK') return Date.now() - 7 * 24 * 60 * 60 * 1000;
+            if (qDateRange === 'MONTH') return Date.now() - 30 * 24 * 60 * 60 * 1000;
+            return 0;
+          })();
+
+          // Build clean topic folders grouped by (teacherKey, topicName) for Power Admin,
+          // or by topicName for non-power views so identical topic names from different teachers never collide.
+          const folderMap = new Map<
+            string,
+            {
+              folderKey: string;
+              topicName: string;
+              ownerKey: string;
+              ownerName: string;
+              allQuestions: Question[];
+              latestAt: number;
+            }
+          >();
+
+          for (const q of scopedQuestions) {
+            if (rangeCutoffMs > 0 && (q.createdAt || 0) < rangeCutoffMs) continue;
+            const ownerKey = isPowerView
+              ? resolveOwnerCanonicalKey(q, facultyAdmins, powerAdminConfig, getFacultyKey)
+              : 'self';
+            if (isPowerView && selectedQTeacherKey !== 'ALL' && ownerKey !== selectedQTeacherKey) {
+              continue;
+            }
+            const topicName = (q.topic || 'General').trim();
+            const fKey = isPowerView ? `${ownerKey}::${topicName}` : topicName;
+            const existing = folderMap.get(fKey);
+            const qTs = q.createdAt || 0;
+            if (existing) {
+              existing.allQuestions.push(q);
+              if (qTs > existing.latestAt) existing.latestAt = qTs;
+            } else {
+              folderMap.set(fKey, {
+                folderKey: fKey,
+                topicName,
+                ownerKey,
+                ownerName: q.ownerName || q.ownerEmail || powerAdminConfig?.name || 'Power Admin',
+                allQuestions: [q],
+                latestAt: qTs
+              });
+            }
+          }
+
+          const searchTerm = questionSearchQuery.trim().toLowerCase();
+          const visibleFolders = Array.from(folderMap.values())
+            .map((folder) => {
+              const filteredQs = searchTerm
+                ? folder.allQuestions.filter(
+                    (q) =>
+                      folder.topicName.toLowerCase().includes(searchTerm) ||
+                      folder.ownerName.toLowerCase().includes(searchTerm) ||
+                      (q.question || '').toLowerCase().includes(searchTerm) ||
+                      (q.options || []).some((o) => (o || '').toLowerCase().includes(searchTerm))
+                  )
+                : folder.allQuestions;
+              return { ...folder, filteredQs };
+            })
+            .filter((f) => !searchTerm || f.filteredQs.length > 0)
+            .sort((a, b) => (b.latestAt || 0) - (a.latestAt || 0) || a.topicName.localeCompare(b.topicName));
+
+          const activeTeacherLabel =
+            selectedQTeacherKey === 'ALL'
+              ? 'All Teachers'
+              : visibleFolders[0]?.ownerName ||
+                facultyAdmins.find((f) => getFacultyKey(f) === selectedQTeacherKey)?.name ||
+                powerAdminConfig?.name ||
+                selectedQTeacherKey;
+
+          const visibleQuestionTotal = visibleFolders.reduce(
+            (sum, f) => sum + f.filteredQs.length,
+            0
+          );
+
+          const addQuestionsPanel = (
+            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs h-fit">
               <div className="space-y-3 mb-4">
-                <h3 className="text-lg font-bold text-slate-900">Add Questions</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-lg font-bold text-slate-900">
+                    {editingQuestion ? 'Edit Question' : 'Add Questions'}
+                  </h3>
+                  {isPowerView && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddQuestionsPanel(false);
+                        if (editingQuestion) handleCancelEditQuestion();
+                      }}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      aria-label="Close Add Questions panel"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
                 <div className="flex bg-slate-100 p-1 rounded-lg gap-0.5 text-xs font-semibold">
                   <button
                     type="button"
                     onClick={() => setQEntryMode('ai')}
-                    className={`flex-1 px-2 py-2 rounded-md flex items-center justify-center gap-1 transition-colors ${
+                    className={`flex-1 px-2 py-2 rounded-md flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                       qEntryMode === 'ai'
                         ? 'bg-white text-indigo-700 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1810,7 +1957,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   <button
                     type="button"
                     onClick={() => setQEntryMode('pdf')}
-                    className={`flex-1 px-2 py-2 rounded-md flex items-center justify-center gap-1 transition-colors ${
+                    className={`flex-1 px-2 py-2 rounded-md flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                       qEntryMode === 'pdf'
                         ? 'bg-white text-indigo-700 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1822,7 +1969,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                   <button
                     type="button"
                     onClick={() => setQEntryMode('single')}
-                    className={`flex-1 px-2 py-2 rounded-md flex items-center justify-center gap-1 transition-colors ${
+                    className={`flex-1 px-2 py-2 rounded-md flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                       qEntryMode === 'single'
                         ? 'bg-white text-indigo-700 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1904,194 +2051,149 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                 />
               )}
             </div>
+          );
 
-            <div className="lg:col-span-7 space-y-4">
-              {scopedTopics.length > 0 && (
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                  <input
-                    type="text"
-                    value={questionSearchQuery}
-                    onChange={(e) => setQuestionSearchQuery(e.target.value)}
-                    placeholder="Search topics, questions, or options..."
-                    className="w-full pl-9 pr-9 py-2 text-sm bg-white rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none shadow-xs"
-                  />
-                  {questionSearchQuery && (
+          const foldersList = (
+            <div ref={topicFoldersRef} className="space-y-4">
+              {/* Clean Toolbar */}
+              <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  {isPowerView && (
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <span className="text-slate-500">Showing:</span>
+                      <span className="font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
+                        {activeTeacherLabel}
+                      </span>
+                      <span className="font-mono text-slate-500 tabular-nums">
+                        ({visibleFolders.length} topics · {visibleQuestionTotal} MCQs)
+                      </span>
+                      {selectedQTeacherKey !== 'ALL' && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedQTeacherKey('ALL')}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline ml-1 cursor-pointer"
+                        >
+                          Show All
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-[200px] flex-1 sm:flex-initial">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={questionSearchQuery}
+                      onChange={(e) => setQuestionSearchQuery(e.target.value)}
+                      placeholder="Search topics or MCQs..."
+                      className="w-full pl-8 pr-8 py-1.5 text-xs bg-slate-50 focus:bg-white rounded-lg border border-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                    {questionSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setQuestionSearchQuery('')}
+                        className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        aria-label="Clear search"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {visibleFolders.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedFolderKeys(new Set(visibleFolders.map((f) => f.folderKey)))
+                        }
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Expand All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedFolderKeys(new Set())}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Collapse All
+                      </button>
+                    </>
+                  )}
+
+                  {isPowerView && (
                     <button
                       type="button"
-                      onClick={() => setQuestionSearchQuery('')}
-                      className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                      aria-label="Clear search"
+                      onClick={() => setShowAddQuestionsPanel((prev) => !prev)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        showAddQuestionsPanel
+                          ? 'bg-slate-900 text-white hover:bg-slate-800'
+                          : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                      }`}
                     >
-                      <X className="w-4 h-4" />
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{showAddQuestionsPanel ? 'Hide Add Form' : 'Add Questions'}</span>
                     </button>
                   )}
                 </div>
-              )}
+              </div>
 
-              {scopedTopics.length === 0 ? (
+              {visibleFolders.length === 0 ? (
                 <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-400">
-                  Your Question Bank is empty. Create a topic and add or paste MCQs on the left.
+                  {selectedQTeacherKey !== 'ALL' || qDateRange !== 'ALL' || searchTerm
+                    ? 'No topics or MCQs match the selected teacher, date filter, or search.'
+                    : 'Your Question Bank is empty. Create a topic and add or paste MCQs.'}
                 </div>
               ) : (
-                scopedTopics.map((topicName) => {
-                  const allTopicQs = scopedQuestions.filter((q) => q.topic === topicName);
-                  const searchTerm = questionSearchQuery.trim().toLowerCase();
-                  const topicQs = searchTerm
-                    ? allTopicQs.filter(
-                        (q) =>
-                          topicName.toLowerCase().includes(searchTerm) ||
-                          (q.question || '').toLowerCase().includes(searchTerm) ||
-                          (q.options || []).some((o) => (o || '').toLowerCase().includes(searchTerm))
-                      )
-                    : allTopicQs;
-                  if (searchTerm && topicQs.length === 0) return null;
-                  const dupCount = countTopicDuplicates(allTopicQs);
+                <div className="space-y-3">
+                  {visibleFolders.map((folder) => {
+                    const { folderKey, topicName, ownerName, allQuestions, filteredQs, latestAt } =
+                      folder;
+                    const dupCount = countTopicDuplicates(allQuestions);
+                    const isExpanded = expandedFolderKeys.has(folderKey) || Boolean(searchTerm);
 
-                  return (
-                    <div
-                      key={topicName}
-                      className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200">
-                        {renamingTopic === topicName ? (
-                          <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
-                            <input
-                              type="text"
-                              value={renameTopicValue}
-                              onChange={(e) => setRenameTopicValue(e.target.value)}
-                              className="flex-1 px-2.5 py-1 text-sm font-semibold border border-indigo-300 rounded-md focus:ring-2 focus:ring-indigo-500 outline-none"
-                              autoFocus
-                            />
-                            <button
-                              type="button"
-                              disabled={savingRename}
-                              onClick={async () => {
-                                setSavingRename(true);
-                                const ok = await handleRenameTopic(topicName, renameTopicValue);
-                                setSavingRename(false);
-                                if (ok) {
-                                  setRenamingTopic(null);
-                                  setRenameTopicValue('');
-                                }
-                              }}
-                              className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>{savingRename ? '...' : 'Save'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRenamingTopic(null);
-                                setRenameTopicValue('');
-                              }}
-                              className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <h4 className="font-bold text-slate-900 flex items-center gap-2 min-w-0">
-                            <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
-                            <span className="truncate">{topicName}</span>
-                          </h4>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                          <span className="text-xs font-mono tabular-nums text-slate-500 mr-1">
-                            {topicQs.length} MCQs
-                          </span>
-
-                          <button
-                            type="button"
-                            onClick={() => setPrintPaperTopic(topicName)}
-                            title="Print Exam Paper & Answer Key"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">Print</span>
-                          </button>
-
-                          {renamingTopic !== topicName && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRenamingTopic(topicName);
-                                setRenameTopicValue(topicName);
-                              }}
-                              title="Rename Topic"
-                              className="p-1.5 rounded-md text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 transition-colors cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {dupCount > 0 &&
-                            (confirmCleanDupTopic === topicName ? (
-                              <div className="flex items-center gap-1 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">
-                                <span className="text-[11px] font-semibold text-amber-800 whitespace-nowrap">
-                                  Remove {dupCount} dup?
-                                </span>
-                                <button
-                                  type="button"
-                                  disabled={cleaningDupTopic === topicName}
-                                  onClick={async () => {
-                                    setCleaningDupTopic(topicName);
-                                    await handleCleanupTopicDuplicates(topicName);
-                                    setCleaningDupTopic(null);
-                                    setConfirmCleanDupTopic(null);
-                                  }}
-                                  className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer"
-                                >
-                                  {cleaningDupTopic === topicName ? '...' : 'Clean'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmCleanDupTopic(null)}
-                                  className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
-                                >
-                                  No
-                                </button>
-                              </div>
-                            ) : (
+                    return (
+                      <div
+                        key={folderKey}
+                        className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden"
+                      >
+                        {/* Collapsible Topic Folder Header */}
+                        <div className="px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 bg-white hover:bg-slate-50/70 transition-colors">
+                          {renamingTopic === topicName ? (
+                            <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+                              <input
+                                type="text"
+                                value={renameTopicValue}
+                                onChange={(e) => setRenameTopicValue(e.target.value)}
+                                className="flex-1 px-2.5 py-1 text-sm font-semibold border border-indigo-300 rounded-md focus:ring-2 focus:ring-indigo-500 outline-none"
+                                autoFocus
+                              />
                               <button
                                 type="button"
-                                onClick={() => setConfirmCleanDupTopic(topicName)}
-                                title={`Remove ${dupCount} duplicate MCQ(s)`}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer"
-                              >
-                                <CopyCheck className="w-3.5 h-3.5" />
-                                <span>{dupCount}</span>
-                              </button>
-                            ))}
-
-                          {confirmDeleteTopic === topicName ? (
-                            <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-md px-2 py-1">
-                              <span className="text-[11px] font-semibold text-rose-800 whitespace-nowrap">
-                                Delete all {allTopicQs.length}?
-                              </span>
-                              <button
-                                type="button"
-                                disabled={deletingTopic === topicName}
+                                disabled={savingRename}
                                 onClick={async () => {
-                                  setDeletingTopic(topicName);
-                                  const ok = await handleDeleteTopic(topicName);
-                                  setDeletingTopic(null);
-                                  setConfirmDeleteTopic(null);
-                                  if (ok && editingQuestion?.topic === topicName) {
-                                    handleCancelEditQuestion();
+                                  setSavingRename(true);
+                                  const ok = await handleRenameTopic(topicName, renameTopicValue);
+                                  setSavingRename(false);
+                                  if (ok) {
+                                    setRenamingTopic(null);
+                                    setRenameTopicValue('');
                                   }
                                 }}
-                                className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                                className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                               >
-                                {deletingTopic === topicName ? 'Deleting...' : 'Delete'}
+                                <Check className="w-3.5 h-3.5" />
+                                <span>{savingRename ? '...' : 'Save'}</span>
                               </button>
                               <button
                                 type="button"
-                                disabled={deletingTopic === topicName}
-                                onClick={() => setConfirmDeleteTopic(null)}
-                                className="px-2 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                                onClick={() => {
+                                  setRenamingTopic(null);
+                                  setRenameTopicValue('');
+                                }}
+                                className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
                               >
                                 Cancel
                               </button>
@@ -2099,96 +2201,288 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteTopic(topicName)}
-                              title={`Delete entire topic "${topicName}"`}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors cursor-pointer"
+                              onClick={() => toggleTopicFolder(folderKey)}
+                              className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">Delete Topic</span>
+                              {isExpanded ? (
+                                <ChevronUp className="w-4 h-4 text-indigo-600 shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                              )}
+                              <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
+                              <span
+                                dir={isRtlText(topicName) ? 'rtl' : 'ltr'}
+                                className="font-bold text-sm text-slate-900 truncate"
+                              >
+                                <MathText text={topicName} />
+                              </span>
+                              {isPowerView && selectedQTeacherKey === 'ALL' && (
+                                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-medium shrink-0">
+                                  {ownerName}
+                                </span>
+                              )}
                             </button>
                           )}
-                        </div>
-                      </div>
 
-                      <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto pr-1">
-                        {topicQs.map((q, idx) => (
-                          <div
-                            key={q.id}
-                            className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
-                          >
-                            <div className="text-sm min-w-0 flex-1">
-                              <p
-                                dir={isRtlText(q.question) ? 'rtl' : 'ltr'}
-                                className={`font-semibold text-slate-900 mb-1.5 leading-relaxed ${
-                                  isRtlText(q.question) ? 'text-right' : 'text-left'
-                                }`}
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <span className="text-xs font-mono tabular-nums font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                              {filteredQs.length} MCQs
+                            </span>
+                            {latestAt > 0 && (
+                              <span className="hidden md:inline-block text-[11px] font-mono text-slate-400 mr-1">
+                                {formatShortDate(latestAt)}
+                              </span>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => setPrintPaperTopic(topicName)}
+                              title="Print Exam Paper & Answer Key"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Print</span>
+                            </button>
+
+                            {renamingTopic !== topicName && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRenamingTopic(topicName);
+                                  setRenameTopicValue(topicName);
+                                }}
+                                title="Rename Topic"
+                                className="p-1.5 rounded-md text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 transition-colors cursor-pointer"
                               >
-                                <span
-                                  dir="ltr"
-                                  className={`inline-block font-mono ${isRtlText(q.question) ? 'ml-1.5' : 'mr-1'}`}
-                                >
-                                  {idx + 1}.
-                                </span>
-                                <MathText text={q.question} />
-                                {loggedInAdmin.role === 'power' && q.ownerName && (
-                                  <span dir="ltr" className={`text-xs font-normal text-slate-500 inline-block ${isRtlText(q.question) ? 'mr-2' : 'ml-2'}`}>
-                                    · {q.ownerName}
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
+                            {dupCount > 0 &&
+                              (confirmCleanDupTopic === topicName ? (
+                                <div className="flex items-center gap-1 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">
+                                  <span className="text-[11px] font-semibold text-amber-800 whitespace-nowrap">
+                                    Remove {dupCount} dup?
                                   </span>
-                                )}
-                              </p>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-xs">
-                                {q.options.map((opt, oIdx) => {
-                                  const optIsRtl = isRtlText(opt);
-                                  return (
-                                    <span
-                                      key={oIdx}
-                                      className={`px-2 py-1 rounded flex items-start gap-1.5 ${
-                                        optIsRtl ? 'flex-row-reverse text-right' : 'text-left'
-                                      } ${
-                                        oIdx === q.correctIndex
-                                          ? 'bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200'
-                                          : 'text-slate-600'
-                                      }`}
-                                    >
-                                      <span dir="ltr" className="font-mono font-semibold shrink-0">
-                                        {['A', 'B', 'C', 'D'][oIdx]}:
-                                      </span>
-                                      <span dir={optIsRtl ? 'rtl' : 'auto'} className="min-w-0 flex-1">
-                                        <MathText text={opt} />
-                                      </span>
-                                    </span>
-                                  );
-                                })}
+                                  <button
+                                    type="button"
+                                    disabled={cleaningDupTopic === topicName}
+                                    onClick={async () => {
+                                      setCleaningDupTopic(topicName);
+                                      await handleCleanupTopicDuplicates(topicName);
+                                      setCleaningDupTopic(null);
+                                      setConfirmCleanDupTopic(null);
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    {cleaningDupTopic === topicName ? '...' : 'Clean'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmCleanDupTopic(null)}
+                                    className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    No
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmCleanDupTopic(topicName)}
+                                  title={`Remove ${dupCount} duplicate MCQ(s)`}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer"
+                                >
+                                  <CopyCheck className="w-3.5 h-3.5" />
+                                  <span>{dupCount}</span>
+                                </button>
+                              ))}
+
+                            {confirmDeleteTopic === topicName ? (
+                              <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-md px-2 py-1">
+                                <span className="text-[11px] font-semibold text-rose-800 whitespace-nowrap">
+                                  Delete all {allQuestions.length}?
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={deletingTopic === topicName}
+                                  onClick={async () => {
+                                    setDeletingTopic(topicName);
+                                    const ok = await handleDeleteTopic(topicName);
+                                    setDeletingTopic(null);
+                                    setConfirmDeleteTopic(null);
+                                    if (ok && editingQuestion?.topic === topicName) {
+                                      handleCancelEditQuestion();
+                                    }
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                                >
+                                  {deletingTopic === topicName ? 'Deleting...' : 'Delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingTopic === topicName}
+                                  onClick={() => setConfirmDeleteTopic(null)}
+                                  className="px-2 py-0.5 rounded bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
                               </div>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
+                            ) : (
                               <button
                                 type="button"
-                                onClick={() => handleStartEditQuestion(q)}
-                                title="Edit Question / Equation"
-                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                                onClick={() => setConfirmDeleteTopic(topicName)}
+                                title={`Delete entire topic "${topicName}"`}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors cursor-pointer"
                               >
-                                <Pencil className="w-4 h-4" />
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">Delete Topic</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteQuestion(q.id)}
-                                title="Delete Question"
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
+                            )}
                           </div>
-                        ))}
+                        </div>
+
+                        {/* Collapsible MCQ Rows */}
+                        {isExpanded && (
+                          <div className="px-4 sm:px-5 pb-4 pt-2 border-t border-slate-100 divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                            {filteredQs.map((q, idx) => (
+                              <div
+                                key={q.id}
+                                className="py-3 first:pt-1 last:pb-0 flex items-start justify-between gap-3"
+                              >
+                                <div className="text-sm min-w-0 flex-1">
+                                  <p
+                                    dir={isRtlText(q.question) ? 'rtl' : 'ltr'}
+                                    className={`font-semibold text-slate-900 mb-1.5 leading-relaxed ${
+                                      isRtlText(q.question) ? 'text-right' : 'text-left'
+                                    }`}
+                                  >
+                                    <span
+                                      dir="ltr"
+                                      className={`inline-block font-mono ${isRtlText(q.question) ? 'ml-1.5' : 'mr-1'}`}
+                                    >
+                                      {idx + 1}.
+                                    </span>
+                                    <MathText text={q.question} />
+                                    {isPowerView && q.ownerName && (
+                                      <span
+                                        dir="ltr"
+                                        className={`text-[11px] font-normal text-slate-400 inline-block ${
+                                          isRtlText(q.question) ? 'mr-2' : 'ml-2'
+                                        }`}
+                                      >
+                                        · {q.ownerName}
+                                        {q.createdAt ? ` (${formatShortDate(q.createdAt)})` : ''}
+                                      </span>
+                                    )}
+                                  </p>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-xs">
+                                    {q.options.map((opt, oIdx) => {
+                                      const optIsRtl = isRtlText(opt);
+                                      return (
+                                        <span
+                                          key={oIdx}
+                                          className={`px-2 py-1 rounded flex items-start gap-1.5 ${
+                                            optIsRtl ? 'flex-row-reverse text-right' : 'text-left'
+                                          } ${
+                                            oIdx === q.correctIndex
+                                              ? 'bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200'
+                                              : 'text-slate-600'
+                                          }`}
+                                        >
+                                          <span dir="ltr" className="font-mono font-semibold shrink-0">
+                                            {['A', 'B', 'C', 'D'][oIdx]}:
+                                          </span>
+                                          <span dir={optIsRtl ? 'rtl' : 'auto'} className="min-w-0 flex-1">
+                                            <MathText text={opt} />
+                                          </span>
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditQuestion(q)}
+                                    title="Edit Question / Equation"
+                                    className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    <Pencil className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteQuestion(q.id)}
+                                    title="Delete Question"
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </div>
               )}
             </div>
-          </div>
-        )}
+          );
+
+          if (isPowerView) {
+            return (
+              <div className="space-y-5">
+                <AdminTeacherQuestionOverview
+                  questions={scopedQuestions}
+                  testRooms={scopedTestRooms}
+                  submissions={scopedSubmissions}
+                  facultyAdmins={facultyAdmins}
+                  powerAdminConfig={powerAdminConfig}
+                  getFacultyKey={getFacultyKey}
+                  selectedTeacherKey={selectedQTeacherKey}
+                  onSelectTeacher={(key) => {
+                    setSelectedQTeacherKey(key);
+                    setExpandedFolderKeys(new Set());
+                  }}
+                  onJumpToQuestions={(key) => {
+                    setSelectedQTeacherKey(key);
+                    setExpandedFolderKeys(new Set());
+                    setTimeout(() => {
+                      topicFoldersRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 40);
+                  }}
+                  onJumpToTests={(filterKey) => {
+                    setFilterInstructorKey(filterKey);
+                    setAdminTab('rooms');
+                  }}
+                  onJumpToResults={(filterKey) => {
+                    setFilterInstructorKey(filterKey);
+                    setAdminTab('results');
+                  }}
+                  dateRange={qDateRange}
+                  onDateRangeChange={setQDateRange}
+                />
+
+                {showAddQuestionsPanel ? (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <div className="lg:col-span-5">{addQuestionsPanel}</div>
+                    <div className="lg:col-span-7">{foldersList}</div>
+                  </div>
+                ) : (
+                  foldersList
+                )}
+              </div>
+            );
+          }
+
+          return (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-5">{addQuestionsPanel}</div>
+              <div className="lg:col-span-7">{foldersList}</div>
+            </div>
+          );
+        })()}
 
         {/* TAB 4: STUDENT ACCOUNTS (POWER ADMIN ONLY) */}
         {adminTab === 'students' && loggedInAdmin.role === 'power' && (
@@ -2348,6 +2642,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                     </button>
                   )}
                 </div>
+                {editingStudentProfile && (
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Saving changes to <strong className="text-slate-700">Name</strong>,{' '}
+                    <strong className="text-slate-700">Roll No</strong>, or{' '}
+                    <strong className="text-slate-700">Class</strong> automatically updates this
+                    student&apos;s past exam results.
+                  </p>
+                )}
               </form>
             </div>
 
@@ -2449,10 +2751,29 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
                                 <button
                                   type="button"
                                   onClick={() => handleEditStudentClick(stu)}
-                                  className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg flex items-center gap-1 transition-colors"
+                                  className="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                   <span>Edit</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={syncingStudentResultsKey === rowKey}
+                                  onClick={() => handleSyncStudentPastResults(stu)}
+                                  title="Apply this student's current Name, Roll No, and Class to their past exam results"
+                                  className="px-2.5 py-1.5 text-xs font-semibold bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 rounded-lg flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-60"
+                                >
+                                  <RefreshCw
+                                    className={`w-3.5 h-3.5 ${
+                                      syncingStudentResultsKey === rowKey ? 'animate-spin' : ''
+                                    }`}
+                                  />
+                                  <span>
+                                    {syncingStudentResultsKey === rowKey
+                                      ? 'Syncing...'
+                                      : 'Sync Results'}
+                                  </span>
                                 </button>
 
                                 <button
@@ -2788,6 +3109,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = (props) => {
           <PassCertificateModal
             result={certificateResult}
             onClose={() => setCertificateResult(null)}
+          />
+        )}
+
+        {resultSheetResult && (
+          <StudentResultSheetModal
+            result={resultSheetResult}
+            onClose={() => setResultSheetResult(null)}
           />
         )}
       </div>

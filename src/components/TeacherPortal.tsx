@@ -41,6 +41,7 @@ import { ResultsAnalyticsPanel } from './ResultsAnalyticsPanel';
 import { LiveExamMonitorPanel } from './LiveExamMonitorPanel';
 import { ResultsLoadMore } from './ResultsLoadMore';
 import { PassCertificateModal } from './PassCertificateModal';
+import { StudentResultSheetModal } from './StudentResultSheetModal';
 import { EditTestRoomModal, type UpdateTestRoomPayload } from './EditTestRoomModal';
 import type {
   ExamResult,
@@ -254,6 +255,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
   const [printPaperTopic, setPrintPaperTopic] = useState<string | null>(null);
   const [editingRoom, setEditingRoom] = useState<TestRoom | null>(null);
   const [certificateResult, setCertificateResult] = useState<ExamResult | null>(null);
+  const [resultSheetResult, setResultSheetResult] = useState<ExamResult | null>(null);
   const [confirmResetResultId, setConfirmResetResultId] = useState<string | null>(null);
   const [resettingResultId, setResettingResultId] = useState<string | null>(null);
 
@@ -549,9 +551,17 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                   </div>
                 </div>
 
-                {/* Actions: Pass Certificate & Reset Attempt */}
+                {/* Actions: Download PDF, Pass Certificate & Reset Attempt */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setResultSheetResult(selectedSubmissionModal)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download PDF Sheet</span>
+                    </button>
                     {selectedSubmissionModal.passed && (
                       <button
                         type="button"
@@ -999,14 +1009,25 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedSubmissionModal(sub)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-md transition-colors"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View</span>
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setResultSheetResult(sub)}
+                              title="Download Result & Answer Breakdown PDF"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSubmissionModal(sub)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1750,6 +1771,13 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = (props) => {
           <PassCertificateModal
             result={certificateResult}
             onClose={() => setCertificateResult(null)}
+          />
+        )}
+
+        {resultSheetResult && (
+          <StudentResultSheetModal
+            result={resultSheetResult}
+            onClose={() => setResultSheetResult(null)}
           />
         )}
       </div>

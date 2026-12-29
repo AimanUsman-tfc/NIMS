@@ -14,6 +14,7 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   getDoc,
   getDocs,
   getDocsFromServer,
@@ -46,6 +47,8 @@ import {
   fetchStudentResults,
   isTestIdTaken,
   sortNewestFirst,
+  studentResultsByEmailQuery,
+  studentResultsQuery,
   studentRoomsQuery
 } from './services/portalQueries';
 import { uploadPendingResult } from './services/resultUpload';
@@ -245,6 +248,7 @@ export default function App() {
   const [stuStatusInput, setStuStatusInput] = useState<'active' | 'suspended'>('active');
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
   const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<string | null>(null);
+  const [syncingStudentResultsKey, setSyncingStudentResultsKey] = useState<string | null>(null);
 
   // Admin: Create Test Room Form
   const [newRoomId, setNewRoomId] = useState('');
@@ -2639,6 +2643,195 @@ export default function App() {
     setStuStatusInput('active');
   };
 
+  const syncStudentIdentityToResults = async (params: {
+    studentUid?: string;
+    emails: string[];
+    studentName: string;
+    studentRollNo: string;
+    studentClass: string;
+    includeEmailLookup?: boolean;
+  }): Promise<{ updatedCount: number; matchedCount: number; failed?: boolean }> => {
+    const cleanUid = (params.studentUid || '').trim();
+    const hasRealUid = Boolean(cleanUid && cleanUid !== 'pending' && cleanUid !== 'guest-preview');
+    const uniqueEmails = Array.from(
+      new Set(params.emails.map((em) => em.trim().toLowerCase()).filter(Boolean))
+    );
+
+    const applyIdentityUpdateLocal = (matchIds: Set<string>, matchAllLocal: boolean) => {
+      const shouldUpdateLocal = (sub: ExamResult) => {
+        if (!matchAllLocal) return Boolean(sub.id && matchIds.has(sub.id));
+        const subEmail = (sub.studentEmail || '').trim().toLowerCase();
+        return (
+          (hasRealUid && sub.studentUid === cleanUid) ||
+          (subEmail && uniqueEmails.includes(subEmail))
+        );
+      };
+
+      let localUpdated = 0;
+      let localMatched = 0;
+
+      setSubmissions((prev) =>
+        prev.map((sub) => {
+          if (!shouldUpdateLocal(sub)) return sub;
+          localMatched += 1;
+          const prevClass = (sub.studentClass || '').trim();
+          const needsChange =
+            sub.studentName !== params.studentName ||
+            sub.studentRollNo !== params.studentRollNo ||
+            prevClass !== params.studentClass;
+          if (!needsChange) return sub;
+          localUpdated += 1;
+          const next: ExamResult = {
+            ...sub,
+            studentName: params.studentName,
+            studentRollNo: params.studentRollNo
+          };
+          if (params.studentClass) {
+            next.studentClass = params.studentClass;
+          } else {
+            delete next.studentClass;
+          }
+          return next;
+        })
+      );
+
+      setSelectedSubmissionModal((prev) => {
+        if (!prev || !shouldUpdateLocal(prev)) return prev;
+        const next: ExamResult = {
+          ...prev,
+          studentName: params.studentName,
+          studentRollNo: params.studentRollNo
+        };
+        if (params.studentClass) {
+          next.studentClass = params.studentClass;
+        } else {
+          delete next.studentClass;
+        }
+        return next;
+      });
+
+      return { updatedCount: localUpdated, matchedCount: localMatched };
+    };
+
+    if (!(user && isPowerFirebaseAdmin)) {
+      return applyIdentityUpdateLocal(new Set<string>(), true);
+    }
+
+    try {
+      const matchedDocs = new Map<
+        string,
+        {
+          id: string;
+          studentName?: string;
+          studentRollNo?: string;
+          studentClass?: string;
+        }
+      >();
+
+      const collectSnapshot = (snap: Awaited<ReturnType<typeof getDocsFromServer>>) => {
+        for (const d of snap.docs) {
+          const data = d.data() as Partial<ExamResult>;
+          matchedDocs.set(d.id, {
+            id: d.id,
+            studentName: data.studentName,
+            studentRollNo: data.studentRollNo,
+            studentClass: data.studentClass
+          });
+        }
+      };
+
+      if (hasRealUid) {
+        const uidSnap = await getDocsFromServer(studentResultsQuery(db, cleanUid));
+        collectSnapshot(uidSnap);
+      }
+
+      if (!hasRealUid || params.includeEmailLookup || matchedDocs.size === 0) {
+        for (const em of uniqueEmails) {
+          const emailSnap = await getDocsFromServer(studentResultsByEmailQuery(db, em));
+          collectSnapshot(emailSnap);
+        }
+      }
+
+      const docsToUpdate = Array.from(matchedDocs.values()).filter((item) => {
+        const prevName = (item.studentName || '').trim();
+        const prevRoll = (item.studentRollNo || '').trim();
+        const prevClass = (item.studentClass || '').trim();
+        return (
+          prevName !== params.studentName ||
+          prevRoll !== params.studentRollNo ||
+          prevClass !== params.studentClass
+        );
+      });
+
+      const updatedIds = new Set<string>();
+      const BATCH_CHUNK = 400;
+      for (let i = 0; i < docsToUpdate.length; i += BATCH_CHUNK) {
+        const chunk = docsToUpdate.slice(i, i + BATCH_CHUNK);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.update(doc(db, 'results', item.id), {
+            studentName: params.studentName,
+            studentRollNo: params.studentRollNo,
+            studentClass: params.studentClass ? params.studentClass : deleteField()
+          });
+          updatedIds.add(item.id);
+        }
+        await batch.commit();
+      }
+
+      if (updatedIds.size > 0) {
+        applyIdentityUpdateLocal(updatedIds, false);
+      }
+
+      return { updatedCount: updatedIds.size, matchedCount: matchedDocs.size };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'results');
+      return { updatedCount: 0, matchedCount: 0, failed: true };
+    }
+  };
+
+  const handleSyncStudentPastResults = async (student: StudentProfile) => {
+    if (loggedInAdmin?.role !== 'power') return;
+    const rowKey = student.id || student.email;
+    const cleanName = (student.name || '').trim().slice(0, 120);
+    const cleanRoll = (student.rollNo || '').trim().toUpperCase().slice(0, 64);
+    const cleanClass = (student.className || '').trim().slice(0, 120);
+    const cleanEmail = (student.email || '').trim().toLowerCase();
+
+    if (!cleanName || !cleanRoll) {
+      showToast('Student profile must have a Name and Roll No before syncing results.', 'error');
+      return;
+    }
+
+    setSyncingStudentResultsKey(rowKey);
+    try {
+      const outcome = await syncStudentIdentityToResults({
+        studentUid: student.uid,
+        emails: cleanEmail ? [cleanEmail] : [],
+        studentName: cleanName,
+        studentRollNo: cleanRoll,
+        studentClass: cleanClass,
+        includeEmailLookup: true
+      });
+      if (outcome.failed) return;
+      if (outcome.updatedCount > 0) {
+        showToast(
+          `Synced ${outcome.updatedCount} past exam result${outcome.updatedCount === 1 ? '' : 's'} for ${cleanName} (${cleanRoll}).`,
+          'success'
+        );
+      } else if (outcome.matchedCount === 0) {
+        showToast(`No past exam results found for ${cleanName}.`, 'info');
+      } else {
+        showToast(
+          `All ${outcome.matchedCount} past exam result${outcome.matchedCount === 1 ? '' : 's'} for ${cleanName} are already up to date.`,
+          'info'
+        );
+      }
+    } finally {
+      setSyncingStudentResultsKey(null);
+    }
+  };
+
   const handleSaveStudentAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loggedInAdmin?.role !== 'power') return;
@@ -2741,10 +2934,33 @@ export default function App() {
       });
     }
 
+    let syncSummary = '';
+    if (editingStudentProfile) {
+      const prevName = (editingStudentProfile.name || '').trim();
+      const prevRoll = (editingStudentProfile.rollNo || '').trim().toUpperCase();
+      const prevClass = (editingStudentProfile.className || '').trim();
+      const identityChanged =
+        prevName !== cleanName || prevRoll !== cleanRoll || prevClass !== cleanClass;
+
+      if (identityChanged) {
+        const outcome = await syncStudentIdentityToResults({
+          studentUid: payload.uid,
+          emails: [oldEmail, cleanEmail].filter(Boolean),
+          studentName: cleanName,
+          studentRollNo: cleanRoll,
+          studentClass: cleanClass,
+          includeEmailLookup: true
+        });
+        if (!outcome.failed && outcome.updatedCount > 0) {
+          syncSummary = ` Synced ${outcome.updatedCount} past exam result${outcome.updatedCount === 1 ? '' : 's'}.`;
+        }
+      }
+    }
+
     handleCancelEditStudent();
     showToast(
       editingStudentProfile
-        ? `Updated student account for ${cleanName} (${cleanRoll}).`
+        ? `Updated student account for ${cleanName} (${cleanRoll}).${syncSummary}`
         : `Created student account for ${cleanName} (${cleanRoll}).`,
       'success'
     );
@@ -4157,8 +4373,6 @@ export default function App() {
             isSubmittingTest={isSubmittingTest}
             handleQuitAndSubmitTest={handleQuitAndSubmitTest}
             handleNextQuestion={handleNextQuestion}
-            handleJumpToQuestion={handleJumpToQuestion}
-            userAnswers={userAnswers}
             activeResult={activeResult}
             isCloudSynced={Boolean(user)}
             isJoiningRoom={isJoiningRoom}
@@ -4459,6 +4673,8 @@ export default function App() {
             handleSaveStudentAccount={handleSaveStudentAccount}
             handleToggleStudentStatus={handleToggleStudentStatus}
             handleDeleteStudentAccount={handleDeleteStudentAccount}
+            syncingStudentResultsKey={syncingStudentResultsKey}
+            handleSyncStudentPastResults={handleSyncStudentPastResults}
           />
         )}
           </motion.div>

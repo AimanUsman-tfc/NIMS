@@ -21,7 +21,7 @@ import {
   Maximize2,
   Search,
   Printer,
-  Grid3X3,
+  Lock,
   RotateCcw
 } from 'lucide-react';
 import { formatTime } from '../utils/examHelpers';
@@ -84,8 +84,6 @@ interface StudentPortalProps {
   isSubmittingTest: boolean;
   handleQuitAndSubmitTest: () => void;
   handleNextQuestion: () => void;
-  handleJumpToQuestion: (idx: number) => void;
-  userAnswers: number[];
   activeResult: ExamResult | null;
   isCloudSynced: boolean;
   isJoiningRoom: boolean;
@@ -149,8 +147,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   isSubmittingTest,
   handleQuitAndSubmitTest,
   handleNextQuestion,
-  handleJumpToQuestion,
-  userAnswers,
   activeResult,
   isCloudSynced,
   isJoiningRoom,
@@ -1294,49 +1290,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               })}
             </div>
 
-            {/* Question Navigator Jump Grid */}
-            <div className="mt-6 pt-4 border-t border-slate-100">
-              <div className={`flex items-center justify-between gap-2 mb-2.5 flex-wrap ${isUiUr ? 'flex-row-reverse' : ''}`}>
-                <div className={`flex items-center gap-1.5 text-xs font-bold text-slate-700 ${isUiUr ? 'font-urdu text-sm flex-row-reverse' : ''}`}>
-                  <Grid3X3 className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>{uiText.questionNavigator}</span>
-                </div>
-                <div className="flex items-center gap-3 text-[11px] text-slate-500">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" /> {uiText.navCurrent}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> {uiText.navAnswered}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-slate-200 inline-block" /> {uiText.navPending}
-                  </span>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {testQuestions.map((_, qIdx) => {
-                  const isCurrent = qIdx === currentQuestionIdx;
-                  const savedAns = isCurrent ? selectedOptionIdx : userAnswers[qIdx];
-                  const isAnswered = savedAns !== null && savedAns !== undefined && savedAns >= 0;
-                  return (
-                    <button
-                      key={qIdx}
-                      type="button"
-                      disabled={isSubmittingTest}
-                      onClick={() => handleJumpToQuestion(qIdx)}
-                      className={`w-8 h-8 rounded-md text-xs font-mono font-bold transition-colors border cursor-pointer ${
-                        isCurrent
-                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                          : isAnswered
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {qIdx + 1}
-                    </button>
-                  );
-                })}
-              </div>
+            {/* Forward-Only Exam Lock Notice (No Back / Jump Navigation) */}
+            <div
+              className={`mt-6 pt-4 border-t border-slate-100 flex items-center gap-2 text-xs text-slate-600 ${
+                isUiUr ? 'flex-row-reverse text-right font-urdu text-sm leading-relaxed' : 'text-left'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>{uiText.noBackNavNotice}</span>
             </div>
 
             <div className="mt-6 pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">

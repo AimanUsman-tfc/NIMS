@@ -135,6 +135,13 @@ service cloud.firestore {
         (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120));
     }
 
+    function isValidResultIdentityUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'studentRollNo', 'studentClass']) &&
+        incoming().studentName is string && incoming().studentName.size() >= 1 && incoming().studentName.size() <= 120 &&
+        incoming().studentRollNo is string && incoming().studentRollNo.size() >= 1 && incoming().studentRollNo.size() <= 64 &&
+        (!('studentClass' in incoming()) || (incoming().studentClass is string && incoming().studentClass.size() <= 120));
+    }
+
     function isValidExamSession(data) {
       return data.keys().hasAll(['studentUid', 'testId', 'sessionId', 'active', 'startedAt', 'expiresAt', 'updatedAt']) &&
         data.keys().hasOnly(['studentUid', 'studentEmail', 'studentName', 'studentRollNo', 'studentClass', 'testId', 'sessionId', 'deviceInfo', 'active', 'startedAt', 'expiresAt', 'updatedAt']) &&
@@ -244,7 +251,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(resultId) && (isAdmin() || existing().studentUid == request.auth.uid);
       allow list: if isSignedIn() && (isAdmin() || resource.data.studentUid == request.auth.uid);
       allow create: if isSignedIn() && isValidId(resultId) && isValidExamResult(incoming());
-      allow update: if false;
+      allow update: if isPowerAdmin() && isValidId(resultId) && isValidResultIdentityUpdate();
       allow delete: if isValidId(resultId) && (isPowerAdmin() || (isFaculty() && existing().ownerUid == request.auth.uid));
     }
 
